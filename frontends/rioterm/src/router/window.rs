@@ -268,6 +268,20 @@ pub fn configure_window(winit_window: &Window, config: &Config) {
 
             winit_window.set_corner_preference(preference);
         }
+
+        // Custom: tint the native title bar with the theme (bg + fg, and a
+        // matching border) instead of the default black/white.
+        let bg = config.colors.background.1;
+        winit_window.set_title_bar_background_color(bg.r, bg.g, bg.b, 1.0);
+        let to_rgb = |c: [f32; 4]| {
+            rio_window::platform::windows::Color::from_rgb(
+                (c[0].clamp(0.0, 1.0) * 255.0) as u8,
+                (c[1].clamp(0.0, 1.0) * 255.0) as u8,
+                (c[2].clamp(0.0, 1.0) * 255.0) as u8,
+            )
+        };
+        winit_window.set_title_text_color(to_rgb(config.colors.foreground));
+        winit_window.set_border_color(Some(to_rgb(config.colors.background.0)));
     }
     if let Some(title) = &config.title.placeholder {
         winit_window.set_title(title);

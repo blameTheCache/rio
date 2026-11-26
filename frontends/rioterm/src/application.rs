@@ -110,8 +110,12 @@ impl Application<'_> {
         let scheduler = Scheduler::new(proxy);
         event_loop.listen_device_events(DeviceEvents::Never);
 
-        #[cfg(any(target_os = "macos", target_os = "windows"))]
+        #[cfg(target_os = "macos")]
         event_loop.set_confirm_before_quit(config.confirm_before_quit);
+        // Custom: on Windows the themed in-app prompt is used instead of the
+        // native MessageBox (see CloseRequested), so turn the native one off.
+        #[cfg(target_os = "windows")]
+        event_loop.set_confirm_before_quit(false);
 
         rio_notifier::request_authorization();
 
@@ -1349,6 +1353,9 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
         // core's `WindowId`. Convert once at this boundary.
         let window_id: rio_backend::event::WindowId = window_id.into();
 
+        // Custom: needed by the Windows close prompt below.
+        #[allow(unused_variables)]
+        let is_last_window = self.router.routes.len() <= 1;
         let route = match self.router.routes.get_mut(&window_id) {
             Some(window) => window,
             None => return,
@@ -1363,6 +1370,18 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
                 // (see `set_confirm_before_quit` plumbing).
                 // Either way, by the time we see `CloseRequested`
                 // the user has already confirmed — just close.
+                // Custom (Windows): themed in-app prompt for the last window.
+                // Clicking X again while it's showing closes for real.
+                #[cfg(target_os = "windows")]
+                if self.config.confirm_before_quit
+                    && is_last_window
+                    && !route.window.screen.renderer.confirm_quit.is_active()
+                {
+                    route.confirm_quit();
+                    route.request_overlay_redraw();
+                    return;
+                }
+
                 if cfg!(any(target_os = "macos", target_os = "windows")) {
                     self.router.routes.remove(&window_id);
                     if self.router.routes.is_empty() {

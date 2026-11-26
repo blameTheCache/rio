@@ -163,6 +163,8 @@ pub struct Renderer {
     pub command_palette: command_palette::CommandPalette,
     unfocused_split_opacity: f32,
     unfocused_split_fill: Option<ColorArray>,
+    /// Custom: a background image is set (dim unfocused panes towards black).
+    has_background_image: bool,
     /// Route id of the pane rendered as active last frame. Keyed on
     /// `route_id` (globally unique) rather than the grid's taffy `NodeId`:
     /// each tab owns its own taffy tree and identically-shaped trees hand
@@ -240,6 +242,7 @@ impl Renderer {
         Renderer {
             unfocused_split_opacity: config.navigation.unfocused_split_opacity,
             unfocused_split_fill: config.navigation.unfocused_split_fill,
+            has_background_image: config.window.background_image.is_some(),
             last_active: None,
             last_window_bg: None,
             use_drawable_chars: config.fonts.use_drawable_chars,
@@ -712,9 +715,14 @@ impl Renderer {
         // and its strength is `1.0 - unfocused_split_opacity`. Skipped
         // entirely when the feature is disabled.
         if self.unfocused_split_opacity < 1.0 {
-            let tint = self
-                .unfocused_split_fill
-                .unwrap_or(self.dynamic_background.0);
+            // Custom: with a background image, dim towards black instead of
+            // the theme bg. The theme bg is lighter than a dark wallpaper, so
+            // tinting with it made unfocused panes look washed-out/hazy.
+            let tint = self.unfocused_split_fill.unwrap_or(if self.has_background_image {
+                [0.0, 0.0, 0.0, 1.0]
+            } else {
+                self.dynamic_background.0
+            });
             let dim_color = [
                 tint[0],
                 tint[1],
@@ -737,19 +745,26 @@ impl Renderer {
                 // the right/bottom edges of inactive splits because
                 // taffy allocates fractional sizes while the grid
                 // snaps to whole cells.
-                let dim = grid_context.val.dimension;
-                let cell_w = dim.cell.cell_width as f32;
-                let cell_h = dim.cell.cell_height as f32;
-                let cols = dim.columns.max(1) as f32;
-                let rows = dim.lines.max(1) as f32;
+                // Custom: cover the pane's whole layout rect (not just the
+                // whole-cell area), so the leftover strip at the right/bottom
+                // edge is dimmed too. With a background image, un-dimmed
+                // strips showed up as visible bands.
                 let panel_left =
-                    (grid_context.layout_rect[0] + grid_scaled_margin.left).round();
+                    (grid_context.layout_rect[0] + grid_scaled_margin.left).floor();
                 let panel_top =
-                    (grid_context.layout_rect[1] + grid_scaled_margin.top).round();
+                    (grid_context.layout_rect[1] + grid_scaled_margin.top).floor();
+                let panel_right = (grid_context.layout_rect[0]
+                    + grid_context.layout_rect[2]
+                    + grid_scaled_margin.left)
+                    .ceil();
+                let panel_bottom = (grid_context.layout_rect[1]
+                    + grid_context.layout_rect[3]
+                    + grid_scaled_margin.top)
+                    .ceil();
                 let x = panel_left / scale_factor;
                 let y = panel_top / scale_factor;
-                let w = (cols * cell_w) / scale_factor;
-                let h = (rows * cell_h) / scale_factor;
+                let w = (panel_right - panel_left) / scale_factor;
+                let h = (panel_bottom - panel_top) / scale_factor;
                 sugarloaf.rect(None, x, y, w, h, dim_color, 0.0, 3);
             }
         }
@@ -828,6 +843,12 @@ impl Renderer {
         self.confirm_quit.render(
             sugarloaf,
             (window_size.width, window_size.height, scale_factor),
+            &confirm_quit::QuitColors {
+                background: self.named_colors.background.0,
+                foreground: self.named_colors.foreground,
+                accent_yes: self.named_colors.red,
+                accent_no: self.named_colors.blue,
+            },
         );
 
         // Render scrollbars for each panel
