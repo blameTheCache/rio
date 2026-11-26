@@ -129,6 +129,9 @@ pub struct ContextGrid<T: EventListener> {
 pub struct ContextGridItem<T: EventListener> {
     pub val: Context<T>,
     pub layout_rect: [f32; 4],
+    /// Custom: this pane rang the bell while it wasn't the one being
+    /// looked at. Drawn as a coloured border until the pane gets focus.
+    pub bell: bool,
 }
 
 impl<T: rio_backend::event::EventListener> ContextGridItem<T> {
@@ -136,6 +139,7 @@ impl<T: rio_backend::event::EventListener> ContextGridItem<T> {
         Self {
             val: context,
             layout_rect: [0.0; 4],
+            bell: false,
         }
     }
 

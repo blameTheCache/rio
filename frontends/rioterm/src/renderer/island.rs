@@ -47,6 +47,44 @@ const DRAG_THRESHOLD: f32 = 4.0;
 const DRAG_ANIMATION_LENGTH: f32 = 0.15;
 const DRAG_MAX_DT: f32 = 0.05;
 const ISLAND_MARGIN_RIGHT: f32 = 8.0;
+/// Custom: space reserved at the right end of the strip for the clock,
+/// so tabs never run underneath it.
+#[cfg(windows)]
+const CLOCK_RESERVE: f32 = 64.0;
+#[cfg(not(windows))]
+const CLOCK_RESERVE: f32 = 0.0;
+/// Custom: gap between a tab's icon and its title.
+const ICON_GAP: f32 = 6.0;
+
+/// Custom: Nerd Font icon for a tab, picked from its title.
+fn tab_icon(title: &str) -> &'static str {
+    let t = title.to_ascii_lowercase();
+    if t.contains("claude") {
+        "\u{f06a9}" // nf-md-robot
+    } else if t.contains("nvim") || t.contains("vim") {
+        "\u{e62b}" // nf-custom-vim
+    } else if t.contains("lazygit") || t.starts_with("git") {
+        "\u{e702}" // nf-dev-git
+    } else if t.contains("cargo") || t.contains("rustc") {
+        "\u{e7a8}" // nf-dev-rust
+    } else if t.contains("node") || t.contains("npm") || t.contains("bun") {
+        "\u{e718}" // nf-dev-nodejs_small
+    } else if t.contains("python") || t.contains("pip ") || t.contains("uv ") {
+        "\u{e73c}" // nf-dev-python
+    } else if t.contains("ssh") {
+        "\u{f08c0}" // nf-md-ssh
+    } else {
+        "\u{f489}" // nf-oct-terminal
+    }
+}
+
+/// Custom: local time as "HH:MM" for the tab-strip clock.
+#[cfg(windows)]
+fn clock_text() -> String {
+    let mut st: windows_sys::Win32::Foundation::SYSTEMTIME = unsafe { std::mem::zeroed() };
+    unsafe { windows_sys::Win32::System::SystemInformation::GetLocalTime(&mut st) };
+    format!("{:02}:{:02}", st.wHour, st.wMinute)
+}
 
 /// Color picker constants
 const PICKER_SWATCH_SIZE: f32 = 18.0;
@@ -165,7 +203,7 @@ pub fn tab_strip_layout(
     let left_margin = 0.0;
 
     let available_width =
-        (window_width / scale_factor) - ISLAND_MARGIN_RIGHT - left_margin;
+        (window_width / scale_factor) - ISLAND_MARGIN_RIGHT - CLOCK_RESERVE - left_margin;
     let tab_width =
         (available_width / num_tabs.max(1) as f32).clamp(0.0, max_tab_width.max(0.0));
     TabStripLayout {
@@ -958,10 +996,17 @@ impl Island {
             let bell = context_manager.bell(tab_index);
             let bell_width = if bell { BELL_DOT_SIZE + BELL_GAP } else { 0.0 };
 
+            // Custom: process icon, drawn as its own run (one font per run).
+            let icon = tab_icon(&raw_title);
+            let icon_width =
+                sugarloaf.text_mut().measure(icon, &title_opts) + ICON_GAP;
+
             let max_text_width = if single {
-                single_title_budget(window_width, scale_factor, left_margin) - bell_width
+                single_title_budget(window_width, scale_factor, left_margin)
+                    - bell_width
+                    - icon_width
             } else {
-                tab_width - TAB_PADDING_X * 2.0 - bell_width
+                tab_width - TAB_PADDING_X * 2.0 - bell_width - icon_width
             }
             .max(0.0);
             let title = fit_title_to_width(sugarloaf, &raw_title, max_text_width);
@@ -980,8 +1025,9 @@ impl Island {
                 // Measure → centre → draw. Immediate mode, no cached
                 // text_id bookkeeping. The bell mark and the title are
                 // centred as one group.
-                let text_width =
-                    sugarloaf.text_mut().measure(&title, &title_opts) + bell_width;
+                let text_width = sugarloaf.text_mut().measure(&title, &title_opts)
+                    + bell_width
+                    + icon_width;
                 let text_x = if single {
                     single_title_x(window_width, scale_factor, text_width, left_margin)
                 } else {
@@ -1007,8 +1053,11 @@ impl Island {
                         BELL_DOT_ORDER,
                     );
                 }
+                sugarloaf
+                    .text_mut()
+                    .draw(text_x + bell_width, text_y, icon, &title_opts);
                 sugarloaf.text_mut().draw(
-                    text_x + bell_width,
+                    text_x + bell_width + icon_width,
                     text_y,
                     &title,
                     &title_opts,
@@ -1083,6 +1132,22 @@ impl Island {
 
             // Move to next tab position
             x_position += tab_width;
+        }
+
+        // Custom: clock at the right end of the strip (space reserved by
+        // CLOCK_RESERVE in tab_strip_layout). Refreshes on any redraw.
+        #[cfg(windows)]
+        {
+            let clock = clock_text();
+            let clock_opts = DrawOpts {
+                font_size: TITLE_FONT_SIZE,
+                color: color_u8(self.inactive_text_color),
+                ..DrawOpts::default()
+            };
+            let w = sugarloaf.text_mut().measure(&clock, &clock_opts);
+            let x = (window_width / scale_factor) - ISLAND_MARGIN_RIGHT - w;
+            let y = (ISLAND_HEIGHT / 2.0) - (TITLE_FONT_SIZE / 2.0);
+            sugarloaf.text_mut().draw(x, y, &clock, &clock_opts);
         }
 
         // Draw the floating (dragged) tab above the slot tabs.
@@ -2045,9 +2110,10 @@ mod tests {
         }
         #[cfg(not(target_os = "macos"))]
         {
+            // Custom: the clock reserves CLOCK_RESERVE at the right end.
             assert_eq!(layout.left_margin, 0.0);
-            assert_eq!(layout.tab_width, 123.0);
-            assert_eq!(layout.tabs_width, 492.0);
+            assert_eq!(layout.tab_width, (500.0 - 8.0 - CLOCK_RESERVE) / 4.0);
+            assert_eq!(layout.tabs_width, layout.tab_width * 4.0);
         }
         // Zero tabs clamps the divisor.
         assert!(tab_strip_layout(1000.0, 2.0, 0, 240.0)

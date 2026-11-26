@@ -658,6 +658,11 @@ pub fn resolve_path_for_opening(text: &str, cwd: Option<&Path>) -> Option<PathBu
         return None;
     }
 
+    // Custom: set aside a trailing `:line` / `:line:col` (compiler and
+    // grep output) so the path part resolves, then put it back so editors
+    // like `code --goto` still jump to the line.
+    let (text, line_suffix) = split_line_suffix(text);
+
     // Expand a recognized path prefix. Anything falling through is treated as
     // a bare relative path (e.g. `src/main.rs`).
     let expanded: PathBuf = if let Some(rest) = text.strip_prefix("~/") {
@@ -687,9 +692,55 @@ pub fn resolve_path_for_opening(text: &str, cwd: Option<&Path>) -> Option<PathBu
     };
 
     if absolute.exists() {
-        Some(absolute)
+        if line_suffix.is_empty() {
+            Some(absolute)
+        } else {
+            let mut s = absolute.into_os_string();
+            s.push(line_suffix);
+            Some(PathBuf::from(s))
+        }
     } else {
         None
+    }
+}
+
+/// Custom: split `path:12` / `path:12:5` into (`path`, `:12` / `:12:5`).
+/// A colon at index <= 1 is never a line separator (Windows `C:`).
+fn split_line_suffix(text: &str) -> (&str, &str) {
+    let mut end = text.len();
+    for _ in 0..2 {
+        let head = &text[..end];
+        match head.rfind(':') {
+            Some(i)
+                if i > 1
+                    && i + 1 < head.len()
+                    && head[i + 1..].bytes().all(|b| b.is_ascii_digit()) =>
+            {
+                end = i;
+            }
+            _ => break,
+        }
+    }
+    (&text[..end], &text[end..])
+}
+
+#[cfg(test)]
+mod custom_line_suffix_tests {
+    use super::split_line_suffix;
+
+    #[test]
+    fn splits_line_and_column() {
+        assert_eq!(split_line_suffix("src/main.rs:42"), ("src/main.rs", ":42"));
+        assert_eq!(split_line_suffix("src/main.rs:42:7"), ("src/main.rs", ":42:7"));
+        assert_eq!(split_line_suffix("C:\\x\\y.rs:3"), ("C:\\x\\y.rs", ":3"));
+    }
+
+    #[test]
+    fn leaves_plain_paths_alone() {
+        assert_eq!(split_line_suffix("src/main.rs"), ("src/main.rs", ""));
+        assert_eq!(split_line_suffix("C:\\x"), ("C:\\x", ""));
+        assert_eq!(split_line_suffix("C:7"), ("C:7", ""));
+        assert_eq!(split_line_suffix("a:b:12"), ("a:b", ":12"));
     }
 }
 

@@ -879,6 +879,9 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
     pub fn clear_all_bells(&mut self) {
         for grid in self.contexts.iter_mut() {
             grid.bell = false;
+            for item in grid.contexts_mut().values_mut() {
+                item.bell = false;
+            }
         }
     }
 
@@ -915,11 +918,24 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
             return false;
         };
 
-        if window_focused && tab_index == self.current_index {
-            return false;
+        let tab_in_view = window_focused && tab_index == self.current_index;
+
+        // Custom: mark the pane itself unless it is the one being looked at
+        // (focused window, current tab, current split).
+        let grid = &mut self.contexts[tab_index];
+        let current_key = grid.current;
+        let mut changed = false;
+        for (key, item) in grid.contexts_mut().iter_mut() {
+            if item.val.route_id == route_id && !(tab_in_view && *key == current_key) {
+                changed |= !std::mem::replace(&mut item.bell, true);
+            }
         }
 
-        !std::mem::replace(&mut self.contexts[tab_index].bell, true)
+        if tab_in_view {
+            return changed;
+        }
+
+        !std::mem::replace(&mut self.contexts[tab_index].bell, true) || changed
     }
 
     #[inline]
@@ -934,7 +950,13 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
     #[inline]
     pub fn clear_current_bell(&mut self) -> bool {
         let grid = &mut self.contexts[self.current_index];
-        std::mem::replace(&mut grid.bell, false)
+        let mut changed = std::mem::replace(&mut grid.bell, false);
+        // Custom: the focused split has now been seen too.
+        let key = grid.current;
+        if let Some(item) = grid.contexts_mut().get_mut(&key) {
+            changed |= std::mem::replace(&mut item.bell, false);
+        }
+        changed
     }
 
     #[inline]
@@ -1681,6 +1703,48 @@ pub mod test {
         assert!(cm.bell(2));
         assert!(cm.clear_current_bell());
         assert!(!cm.bell(2));
+    }
+
+    /// Custom: per-pane alert flag (drawn as a border by the renderer).
+    #[test]
+    fn bell_marks_unseen_pane_and_clears_on_focus() {
+        let mut cm =
+            ContextManager::start_with_capacity(5, VoidListener {}, WindowId::from(0))
+                .unwrap();
+        cm.add_context(true, 0);
+        cm.set_current(0);
+        let pane_bell = |cm: &ContextManager<VoidListener>, tab: usize| {
+            cm.contexts[tab].contexts().values().any(|item| item.bell)
+        };
+
+        // Looking at it (focused window, current tab, current pane): no mark.
+        let current_route = cm.contexts[0].current().route_id;
+        assert!(!cm.ring_bell(current_route, true));
+        assert!(!pane_bell(&cm, 0));
+
+        // Same pane, window unfocused: marked.
+        assert!(cm.ring_bell(current_route, false));
+        assert!(pane_bell(&cm, 0));
+
+        // Pane in a background tab: marked even with the window focused.
+        let background_route = cm.contexts[1].current().route_id;
+        assert!(cm.ring_bell(background_route, true));
+        assert!(pane_bell(&cm, 1));
+
+        // A focused frame clears the current tab's pane; the other stays.
+        assert!(cm.clear_current_bell());
+        assert!(!pane_bell(&cm, 0));
+        assert!(pane_bell(&cm, 1));
+
+        // Switching to it clears it on the next focused frame.
+        cm.set_current(1);
+        assert!(cm.clear_current_bell());
+        assert!(!pane_bell(&cm, 1));
+
+        // clear_all_bells drops pane marks too.
+        assert!(cm.ring_bell(current_route, false));
+        cm.clear_all_bells();
+        assert!(!pane_bell(&cm, 0));
     }
 
     #[test]

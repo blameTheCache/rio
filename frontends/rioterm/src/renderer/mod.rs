@@ -754,6 +754,31 @@ impl Renderer {
             }
         }
 
+        // Custom: pane alert. A pane that rang the bell (e.g. an agent
+        // finished) while unseen gets a coloured border until it's focused.
+        {
+            const ALERT_COLOR: [f32; 4] = [0.98, 0.70, 0.53, 1.0]; // Catppuccin peach
+            const T: f32 = 2.0; // border thickness, logical px
+            for grid_context in grid.contexts_mut().values() {
+                if !grid_context.bell {
+                    continue;
+                }
+                let dim = grid_context.val.dimension;
+                let cols = dim.columns.max(1) as f32;
+                let rows = dim.lines.max(1) as f32;
+                let x = (grid_context.layout_rect[0] + grid_scaled_margin.left).round()
+                    / scale_factor;
+                let y = (grid_context.layout_rect[1] + grid_scaled_margin.top).round()
+                    / scale_factor;
+                let w = (cols * dim.cell.cell_width as f32) / scale_factor;
+                let h = (rows * dim.cell.cell_height as f32) / scale_factor;
+                sugarloaf.rect(None, x, y, w, T, ALERT_COLOR, 0.0, 4);
+                sugarloaf.rect(None, x, y + h - T, w, T, ALERT_COLOR, 0.0, 4);
+                sugarloaf.rect(None, x, y, T, h, ALERT_COLOR, 0.0, 4);
+                sugarloaf.rect(None, x + w - T, y, T, h, ALERT_COLOR, 0.0, 4);
+            }
+        }
+
         if let Some(island) = &mut self.island {
             let island_bg = self
                 .last_window_bg
