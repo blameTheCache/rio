@@ -98,6 +98,16 @@ panic = "abort"             # reduces binary size by ~50% in combination with -Z
 codegen-units = 1
 incremental = false
 
+# Custom: quick rebuilds while customizing (cargo build --profile fast -p rioterm).
+# Use the full `release` profile for a final build.
+[profile.fast]
+inherits = "release"
+lto = false
+codegen-units = 16
+incremental = true
+debug = false
+split-debuginfo = "off"
+
 [profile.librio]
 inherits = "release"
 strip = "none"
