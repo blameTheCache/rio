@@ -55,6 +55,17 @@ const CLOCK_RESERVE: f32 = 64.0;
 const CLOCK_RESERVE: f32 = 0.0;
 /// Custom: gap between a tab's icon and its title.
 const ICON_GAP: f32 = 6.0;
+/// Custom: gap between the git segment and the clock.
+const GIT_GAP: f32 = 14.0;
+
+/// Custom: extra right-hand reserve (logical px, f32 bits) for the git
+/// segment, written by `render` and read by `tab_strip_layout`, so hit
+/// testing between frames uses the same geometry that was drawn.
+static GIT_RESERVE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+fn right_reserve() -> f32 {
+    CLOCK_RESERVE + f32::from_bits(GIT_RESERVE.load(std::sync::atomic::Ordering::Relaxed))
+}
 
 /// Custom: Nerd Font icon for a tab, picked from its title.
 fn tab_icon(title: &str) -> &'static str {
@@ -203,7 +214,7 @@ pub fn tab_strip_layout(
     let left_margin = 0.0;
 
     let available_width =
-        (window_width / scale_factor) - ISLAND_MARGIN_RIGHT - CLOCK_RESERVE - left_margin;
+        (window_width / scale_factor) - ISLAND_MARGIN_RIGHT - right_reserve() - left_margin;
     let tab_width =
         (available_width / num_tabs.max(1) as f32).clamp(0.0, max_tab_width.max(0.0));
     TabStripLayout {
@@ -304,10 +315,13 @@ fn island_rect(slot_x: f32, tab_width: f32) -> (f32, f32, f32, f32, f32) {
 /// drawn is logical, the same conversion `tab_strip_layout` makes.
 #[inline]
 fn single_title_budget(window_width: f32, scale_factor: f32, left_margin: f32) -> f32 {
+    // Custom: keep a centred lone title clear of the clock/git segment
+    // (subtracted on both sides so the title stays centred).
     ((window_width / scale_factor)
         - left_margin
         - ISLAND_MARGIN_RIGHT
-        - TAB_PADDING_X * 2.0)
+        - TAB_PADDING_X * 2.0
+        - right_reserve() * 2.0)
         .max(0.0)
 }
 
@@ -410,6 +424,13 @@ pub struct Island {
     pub max_tab_width: f32,
     pub inactive_text_color: [f32; 4],
     pub active_text_color: [f32; 4],
+    /// Custom: colours for the activity dot and the git segment.
+    pub activity_color: [f32; 4],
+    pub git_dirty_color: [f32; 4],
+    pub git_sync_color: [f32; 4],
+    /// Custom: short message shown at the right of the strip (e.g. after
+    /// copying the last command's output), with when it was set.
+    notice: Option<(String, Instant)>,
     /// Current progress bar state
     progress_state: Option<ProgressState>,
     /// Current progress value (0-100)
@@ -468,6 +489,11 @@ impl Island {
             max_tab_width,
             inactive_text_color,
             active_text_color,
+            // Catppuccin Mocha defaults; overwritten from the theme.
+            activity_color: [0.651, 0.890, 0.631, 1.0],
+            git_dirty_color: [0.976, 0.886, 0.686, 1.0],
+            git_sync_color: [0.537, 0.706, 0.980, 1.0],
+            notice: None,
             progress_state: None,
             progress_value: None,
             progress_started_at: None,
@@ -491,12 +517,24 @@ impl Island {
         }
     }
 
+    /// Custom: show a short message in the strip for a couple of seconds.
+    pub fn set_notice(&mut self, text: String) {
+        self.notice = Some((text, Instant::now()));
+    }
+
     /// Set whether the cursor hovers the active island's close button.
     /// Returns true when the state changed (the caller redraws).
     pub fn set_close_hover(&mut self, hover: bool) -> bool {
         let changed = self.close_hover != hover;
         self.close_hover = hover;
         changed
+    }
+
+    /// Custom: activity dot / git segment colours from the theme.
+    pub fn set_accents(&mut self, green: [f32; 4], yellow: [f32; 4], blue: [f32; 4]) {
+        self.activity_color = green;
+        self.git_dirty_color = yellow;
+        self.git_sync_color = blue;
     }
 
     pub fn update_colors(
@@ -994,7 +1032,10 @@ impl Island {
             // a single font per draw from the run's first char, so gluing it
             // onto the title would shape the whole title in the emoji font.
             let bell = context_manager.bell(tab_index);
-            let bell_width = if bell { BELL_DOT_SIZE + BELL_GAP } else { 0.0 };
+            // Custom: activity dot for other tabs whose panes are printing
+            // (e.g. an agent still working). The bell mark takes priority.
+            let busy = !bell && !is_active && context_manager.tab_busy(tab_index);
+            let bell_width = if bell || busy { BELL_DOT_SIZE + BELL_GAP } else { 0.0 };
 
             // Custom: process icon, drawn as its own run (one font per run).
             let icon = tab_icon(&raw_title);
@@ -1034,6 +1075,30 @@ impl Island {
                     tab_x + (tab_width - text_width) / 2.0
                 };
                 let text_y = (ISLAND_HEIGHT / 2.0) - (TITLE_FONT_SIZE / 2.);
+                if busy {
+                    // Gentle ~1 Hz pulse; advances on whatever redraws
+                    // happen (output, cursor blink).
+                    let phase = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_secs_f32() % 1.0)
+                        .unwrap_or(0.0);
+                    let pulse = 0.5 + 0.5 * (phase * std::f32::consts::TAU).sin();
+                    let mut color = self.activity_color;
+                    color[3] = 0.45 + 0.55 * pulse;
+                    let dot_y =
+                        text_y + TITLE_FONT_SIZE * (2.0 / 3.0) - BELL_DOT_SIZE / 2.0;
+                    sugarloaf.rounded_rect(
+                        None,
+                        text_x,
+                        dot_y,
+                        BELL_DOT_SIZE,
+                        BELL_DOT_SIZE,
+                        color,
+                        0.0,
+                        BELL_DOT_SIZE / 2.0,
+                        BELL_DOT_ORDER,
+                    );
+                }
                 if bell {
                     // Centered on the title's lowercase body, not the strip:
                     // the em box hangs from `text_y` with its optical middle
@@ -1136,6 +1201,54 @@ impl Island {
 
         // Custom: clock at the right end of the strip (space reserved by
         // CLOCK_RESERVE in tab_strip_layout). Refreshes on any redraw.
+        // Custom: git segment (branch, changes, ahead/behind) for the
+        // focused pane's folder, or a short notice, left of the clock.
+        // Its width feeds GIT_RESERVE so tabs never run underneath it.
+        {
+            let opts = |c: [f32; 4]| DrawOpts {
+                font_size: TITLE_FONT_SIZE,
+                color: color_u8(c),
+                ..DrawOpts::default()
+            };
+            let mut runs: Vec<(String, [f32; 4])> = Vec::new();
+            if let Some((text, at)) = &self.notice {
+                if at.elapsed() < std::time::Duration::from_millis(2000) {
+                    runs.push(("\u{f0c5} ".to_string(), self.activity_color));
+                    runs.push((text.clone(), self.active_text_color));
+                }
+            }
+            if runs.is_empty() {
+                self.notice = None;
+                let cwd = context_manager.current().cwd.clone();
+                if let Some(info) = cwd.as_deref().and_then(crate::git_info::info_for) {
+                    runs.push(("\u{e725} ".to_string(), self.inactive_text_color));
+                    runs.push((info.branch.clone(), self.inactive_text_color));
+                    if info.changed > 0 {
+                        runs.push((format!("  \u{f444} {}", info.changed), self.git_dirty_color));
+                    }
+                    if info.ahead > 0 {
+                        runs.push((format!("  \u{f062}{}", info.ahead), self.git_sync_color));
+                    }
+                    if info.behind > 0 {
+                        runs.push((format!("  \u{f063}{}", info.behind), self.git_sync_color));
+                    }
+                }
+            }
+            let widths: Vec<f32> = runs
+                .iter()
+                .map(|(t, c)| sugarloaf.text_mut().measure(t, &opts(*c)))
+                .collect();
+            let total: f32 = widths.iter().sum();
+            let reserve = if runs.is_empty() { 0.0 } else { (total + GIT_GAP).ceil() };
+            GIT_RESERVE.store(reserve.to_bits(), std::sync::atomic::Ordering::Relaxed);
+            let mut x = (window_width / scale_factor) - ISLAND_MARGIN_RIGHT - CLOCK_RESERVE - total;
+            let y = (ISLAND_HEIGHT / 2.0) - (TITLE_FONT_SIZE / 2.0);
+            for ((text, color), w) in runs.iter().zip(widths) {
+                sugarloaf.text_mut().draw(x, y, text, &opts(*color));
+                x += w;
+            }
+        }
+
         #[cfg(windows)]
         {
             let clock = clock_text();
@@ -1678,12 +1791,13 @@ mod tests {
         // the padding on each side.
         assert_eq!(
             single_title_budget(1600.0, 2.0, 0.0),
-            800.0 - ISLAND_MARGIN_RIGHT - TAB_PADDING_X * 2.0
+            // Custom: minus the clock/git reserve on both sides.
+            800.0 - ISLAND_MARGIN_RIGHT - TAB_PADDING_X * 2.0 - right_reserve() * 2.0
         );
         // The macOS left margin comes off the top of that.
         assert_eq!(
             single_title_budget(1600.0, 2.0, 76.0),
-            800.0 - 76.0 - ISLAND_MARGIN_RIGHT - TAB_PADDING_X * 2.0
+            800.0 - 76.0 - ISLAND_MARGIN_RIGHT - TAB_PADDING_X * 2.0 - right_reserve() * 2.0
         );
         // A window too narrow to hold any text yields no budget, not a
         // negative one that would underflow the truncation.

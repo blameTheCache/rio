@@ -583,6 +583,15 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
             }
 
             RioEventType::Rio(RioEvent::TerminalDamaged(route_id)) => {
+                // Custom: remember when each pane last printed (tab activity
+                // dot). Recorded before the render-skip checks below.
+                if let Some(route) = self.router.routes.get_mut(&window_id) {
+                    if let Some(ctx_item) =
+                        route.window.screen.ctx_mut().get_by_route_id(route_id)
+                    {
+                        ctx_item.val.last_output = Some(std::time::Instant::now());
+                    }
+                }
                 if self.config.renderer.strategy.is_event_based() {
                     if let Some(route) = self.router.routes.get_mut(&window_id) {
                         if self.config.renderer.disable_unfocused_render
@@ -998,6 +1007,15 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
                 self.handle_title_change(window_id, route_id, Some(&title));
             }
             RioEventType::Rio(RioEvent::CurrentDirectoryChanged(route_id)) => {
+                // Custom: keep a lock-free copy of the pane's cwd (git info).
+                if let Some(route) = self.router.routes.get_mut(&window_id) {
+                    if let Some(ctx_item) =
+                        route.window.screen.ctx_mut().get_by_route_id(route_id)
+                    {
+                        let dir = ctx_item.val.terminal.lock().current_directory.clone();
+                        ctx_item.val.cwd = dir;
+                    }
+                }
                 self.handle_title_change(window_id, route_id, None);
             }
             RioEventType::Rio(RioEvent::SyncWindowTitle) => {

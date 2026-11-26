@@ -555,6 +555,7 @@ impl Screen<'_> {
         self.renderer.is_window_focused = was_focused;
         if let Some(mut island) = old_island {
             island.update_colors(config.colors.tabs, config.colors.tabs_active);
+            island.set_accents(config.colors.green, config.colors.yellow, config.colors.blue);
             island.max_tab_width = config.navigation.max_tab_width;
             self.renderer.island = Some(island);
         }
@@ -1285,6 +1286,9 @@ impl Screen<'_> {
                     Act::SplitGrid => {
                         self.split_grid(clipboard);
                     }
+                    Act::CopyLastOutput => {
+                        self.copy_last_output(clipboard);
+                    }
                     Act::MoveDividerUp => {
                         // User wants divider to move up visually, which means expanding the bottom split
                         self.move_divider_down();
@@ -1956,6 +1960,30 @@ impl Screen<'_> {
             }
             _ => alt_send_esc && text.chars().count() == 1,
         }
+    }
+
+    /// Custom: copy the output of the last command (between the last two
+    /// shell prompts, via OSC 133 marks) and confirm in the tab strip.
+    pub fn copy_last_output(&mut self, clipboard: &mut Clipboard) {
+        let terminal = self.context_manager.current_mut().terminal.lock();
+        let output = terminal.last_command_output();
+        drop(terminal);
+        let notice = match output {
+            Some(text) => {
+                let lines = text.lines().count().max(1);
+                clipboard.set(ClipboardType::Clipboard, text);
+                if lines == 1 {
+                    "Copied 1 line".to_string()
+                } else {
+                    format!("Copied {lines} lines")
+                }
+            }
+            None => "No command output to copy".to_string(),
+        };
+        if let Some(island) = self.renderer.island.as_mut() {
+            island.set_notice(notice);
+        }
+        self.mark_dirty();
     }
 
     pub fn copy_selection(&mut self, ty: ClipboardType, clipboard: &mut Clipboard) {

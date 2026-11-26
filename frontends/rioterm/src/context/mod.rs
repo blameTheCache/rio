@@ -70,6 +70,11 @@ pub struct Context<T: EventListener> {
     pub spawned_program: String,
     /// The command exited and the pane is held open until a key press.
     pub exited: bool,
+    /// Custom: when this pane's PTY last produced output (tab activity dot).
+    pub last_output: Option<std::time::Instant>,
+    /// Custom: working directory reported by the shell (OSC 7), copied out
+    /// of the terminal so the tab strip can read it without locking.
+    pub cwd: Option<std::path::PathBuf>,
     _io_thread: Option<JoinHandle<(Machine<teletypewriter::Pty, T>, performer::State)>>,
 }
 
@@ -208,6 +213,8 @@ pub fn create_dead_context<T: rio_backend::event::EventListener>(
         title_dirty: false,
         spawned_program: String::new(),
         exited: false,
+        last_output: None,
+        cwd: None,
         _io_thread: None,
     }
 }
@@ -405,6 +412,8 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
             title_dirty: false,
             spawned_program: spawned_program_name(config),
             exited: false,
+            last_output: None,
+            cwd: None,
             _io_thread: io_thread,
         };
         context.title = ContextTitle {
@@ -936,6 +945,17 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
         }
 
         !std::mem::replace(&mut self.contexts[tab_index].bell, true) || changed
+    }
+
+    /// Custom: a pane in this tab printed output within the last moment
+    /// (drives the tab activity dot).
+    pub fn tab_busy(&self, index: usize) -> bool {
+        const WINDOW: std::time::Duration = std::time::Duration::from_millis(1500);
+        self.contexts.get(index).is_some_and(|grid| {
+            grid.contexts()
+                .values()
+                .any(|item| item.val.last_output.is_some_and(|t| t.elapsed() < WINDOW))
+        })
     }
 
     #[inline]

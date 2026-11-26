@@ -748,6 +748,59 @@ impl<U: EventListener> Crosswords<U> {
         }
     }
 
+    /// Custom: text printed by the last command, i.e. the rows between
+    /// the end of the previous prompt (which holds the typed command) and
+    /// the start of the latest prompt. While a command is still running
+    /// (cursor below the latest prompt), its output so far is returned.
+    /// `None` without OSC 133 prompt marks or when there was no output.
+    pub fn last_command_output(&self) -> Option<String> {
+        use crate::crosswords::grid::row::SemanticPrompt;
+
+        let history = self.grid.history_size() as i32;
+        let bottom = self.grid.bottommost_line().0;
+        let marked = |line: i32| {
+            line >= -history
+                && line <= bottom
+                && self.grid[Line(line)].semantic_prompt != SemanticPrompt::None
+        };
+        // Prompt runs as (start, end), newest first.
+        let mut runs: Vec<(i32, i32)> = Vec::new();
+        let mut line = bottom;
+        while line >= -history && runs.len() < 2 {
+            if marked(line) {
+                let end = line;
+                while marked(line - 1) {
+                    line -= 1;
+                }
+                runs.push((line, end));
+            }
+            line -= 1;
+        }
+        let latest = *runs.first()?;
+        let cursor_row = self.grid.cursor.pos.row.0;
+        let (start, end) = if cursor_row > latest.1 {
+            // A command is running below the latest prompt.
+            (latest.1 + 1, cursor_row)
+        } else {
+            let prev = *runs.get(1)?;
+            (prev.1 + 1, latest.0 - 1)
+        };
+        if start > end {
+            return None;
+        }
+        let last_col = self.grid.last_column();
+        let text = self.bounds_to_string(
+            Pos::new(Line(start), Column(0)),
+            Pos::new(Line(end), last_col),
+        );
+        let text = text.trim_end().to_string();
+        if text.trim().is_empty() {
+            None
+        } else {
+            Some(text)
+        }
+    }
+
     #[inline]
     pub fn scroll_display(&mut self, scroll: Scroll) {
         let old_display_offset = self.grid.display_offset();
@@ -6655,6 +6708,38 @@ mod tests {
     #[cfg(feature = "graphics")]
     fn registry_len(cw: &Crosswords<VoidListener>) -> usize {
         cw.glyph_registry.as_ref().map_or(0, |r| r.len())
+    }
+
+    #[test]
+    fn custom_last_command_output() {
+        use crate::crosswords::grid::row::SemanticPrompt;
+
+        let mut cw = make_crosswords();
+        let write = |cw: &mut Crosswords<VoidListener>, text: &str| {
+            for c in text.chars() {
+                cw.input(c);
+            }
+        };
+        let newline = |cw: &mut Crosswords<VoidListener>| {
+            cw.carriage_return();
+            cw.linefeed();
+        };
+        // No prompt marks at all: nothing to copy.
+        assert_eq!(cw.last_command_output(), None);
+
+        cw.set_semantic_prompt(SemanticPrompt::Prompt);
+        write(&mut cw, "ls");
+        newline(&mut cw);
+        write(&mut cw, "a1");
+        newline(&mut cw);
+        // Command still running (cursor below the prompt): output so far.
+        assert_eq!(cw.last_command_output().as_deref(), Some("a1"));
+        write(&mut cw, "b2");
+        newline(&mut cw);
+        cw.set_semantic_prompt(SemanticPrompt::Prompt);
+        write(&mut cw, ">");
+        // Finished: the rows between the two prompts.
+        assert_eq!(cw.last_command_output().as_deref(), Some("a1\nb2"));
     }
 
     #[test]

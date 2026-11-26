@@ -9,6 +9,7 @@ mod bindings;
 mod cli;
 mod constants;
 mod context;
+mod git_info;
 mod global_hotkey;
 mod hints;
 mod ime;
