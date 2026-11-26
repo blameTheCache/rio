@@ -1185,6 +1185,34 @@ impl Sugarloaf<'_> {
                 wgpu::LoadOp::Load
             };
 
+            // Custom fix: background image in its own pass BEFORE the grid,
+            // so cell backgrounds and text are drawn on top of it (it used
+            // to be drawn after the grid, covering the text). The main pass
+            // then loads this result instead of clearing it.
+            let load = if self.renderer.has_background_image() {
+                let mut bg_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    label: Some("background image pass"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &view,
+                        resolve_target: None,
+                        depth_slice: None,
+                        ops: wgpu::Operations {
+                            load,
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: None,
+                    multiview_mask: None,
+                });
+                self.renderer.render_background_image(ctx, &mut bg_pass);
+                drop(bg_pass);
+                wgpu::LoadOp::Load
+            } else {
+                load
+            };
+
             let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 timestamp_writes: None,
                 occlusion_query_set: None,

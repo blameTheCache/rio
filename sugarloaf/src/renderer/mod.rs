@@ -1861,6 +1861,54 @@ impl Renderer {
 
     #[inline]
     #[cfg(feature = "wgpu")]
+    /// Custom fix: whether a background image is loaded (wgpu).
+    pub fn has_background_image(&self) -> bool {
+        self.background_image_texture.is_some()
+    }
+
+    /// Custom fix: draw the background image as one fullscreen quad. Called
+    /// in its own render pass BEFORE the terminal grid, so cell backgrounds
+    /// and text composite on top of it. Reuses the kitty image pipeline.
+    #[allow(irrefutable_let_patterns)] // ImageTexture has one variant on some targets
+    pub fn render_background_image(
+        &mut self,
+        ctx: &mut WgpuContext,
+        rpass: &mut wgpu::RenderPass<'_>,
+    ) {
+        let RendererType::Wgpu(brush) = &self.brush_type else {
+            return;
+        };
+        let Some(bg_tex) = self.background_image_texture.as_ref() else {
+            return;
+        };
+        let ImageTexture::Wgpu { view, .. } = &bg_tex.gpu else {
+            return;
+        };
+        let instance = ImageInstance {
+            dest_pos: [0.0, 0.0],
+            dest_size: [ctx.size.width, ctx.size.height],
+            source_rect: [0.0, 0.0, 1.0, 1.0],
+        };
+        ctx.queue.write_buffer(
+            &brush.background_image_vertex_buffer,
+            0,
+            bytemuck::bytes_of(&instance),
+        );
+        let bg_bind = ctx.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("background image bind group"),
+            layout: &brush.image_bind_group_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(view),
+            }],
+        });
+        rpass.set_pipeline(&brush.image_pipeline);
+        rpass.set_bind_group(0, &brush.constant_bind_group, &[]);
+        rpass.set_bind_group(1, &bg_bind, &[]);
+        rpass.set_vertex_buffer(0, brush.background_image_vertex_buffer.slice(..));
+        rpass.draw(0..4, 0..1);
+    }
+
     pub fn render<'pass>(
         &'pass mut self,
         ctx: &mut WgpuContext,
@@ -1892,43 +1940,12 @@ impl Renderer {
                 return;
             }
 
-            // Background image: drawn first so all subsequent text/rects
-            // composite on top. Single fullscreen instance, dedicated
-            // vertex buffer, reuses the kitty image pipeline + sampler.
-            if let Some(bg_tex) = background_image_texture.as_ref() {
-                if let ImageTexture::Wgpu { view, .. } = &bg_tex.gpu {
-                    let instance = ImageInstance {
-                        dest_pos: [0.0, 0.0],
-                        dest_size: [ctx.size.width, ctx.size.height],
-                        source_rect: [0.0, 0.0, 1.0, 1.0],
-                    };
-                    ctx.queue.write_buffer(
-                        &brush.background_image_vertex_buffer,
-                        0,
-                        bytemuck::bytes_of(&instance),
-                    );
-                    let bg_bind =
-                        ctx.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                            label: Some("background image bind group"),
-                            layout: &brush.image_bind_group_layout,
-                            entries: &[wgpu::BindGroupEntry {
-                                binding: 0,
-                                resource: wgpu::BindingResource::TextureView(view),
-                            }],
-                        });
-                    rpass.set_pipeline(&brush.image_pipeline);
-                    rpass.set_bind_group(0, &brush.constant_bind_group, &[]);
-                    rpass.set_bind_group(1, &bg_bind, &[]);
-                    rpass.set_vertex_buffer(
-                        0,
-                        brush.background_image_vertex_buffer.slice(..),
-                    );
-                    rpass.draw(0..4, 0..1);
-                    // Restore text pipeline state for downstream batches.
-                    rpass.set_pipeline(&brush.pipeline);
-                    rpass.set_bind_group(0, &brush.constant_bind_group, &[]);
-                }
-            }
+            // Custom fix: the background image is no longer drawn here.
+            // This pass runs AFTER the terminal grid (bg + text), so drawing
+            // it here covered the text (washed out at opacity < 1, hidden at
+            // 1.0). It now has its own pass before the grid; see
+            // `render_background_image` and `Sugarloaf::render_wgpu`.
+            let _ = background_image_texture;
 
             if has_images && image_draws.iter().any(|d| d.layer == ImageLayer::BelowText)
             {
