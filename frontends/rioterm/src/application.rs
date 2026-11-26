@@ -1431,6 +1431,28 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
             }
 
             WindowEvent::MouseInput { state, button, .. } => {
+                // Custom: clickable buttons on the quit prompt.
+                if route.window.screen.renderer.confirm_quit.is_active() {
+                    if state == ElementState::Pressed && button == MouseButton::Left {
+                        use crate::renderer::confirm_quit::QuitButton;
+                        let scale = route.window.screen.sugarloaf.scale_factor();
+                        let mx = route.window.screen.mouse.x as f32 / scale;
+                        let my = route.window.screen.mouse.y as f32 / scale;
+                        match route.window.screen.renderer.confirm_quit.hit(mx, my) {
+                            Some(QuitButton::Close) => route.quit(),
+                            Some(QuitButton::Cancel) => {
+                                route.window.screen.renderer.confirm_quit.set_active(false);
+                                route.window.winit_window.set_cursor(
+                                    route.window.screen.mouse_cursor_icon(),
+                                );
+                                route.request_overlay_redraw();
+                            }
+                            None => {}
+                        }
+                    }
+                    return;
+                }
+
                 if route.path != RoutePath::Terminal
                     || route.window.screen.renderer.confirm_quit.is_active()
                 {
@@ -1828,9 +1850,27 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
                 route.window.screen.mouse.y = y;
                 route.window.screen.mouse.raw_y = position.y;
 
-                if route.path != RoutePath::Terminal
-                    || route.window.screen.renderer.confirm_quit.is_active()
-                {
+                // Custom: hover + hand cursor over the quit prompt's buttons.
+                if route.window.screen.renderer.confirm_quit.is_active() {
+                    let scale = route.window.screen.sugarloaf.scale_factor();
+                    let over = route
+                        .window
+                        .screen
+                        .renderer
+                        .confirm_quit
+                        .hit(x as f32 / scale, y as f32 / scale);
+                    route.window.winit_window.set_cursor(if over.is_some() {
+                        CursorIcon::Pointer
+                    } else {
+                        CursorIcon::Default
+                    });
+                    if route.window.screen.renderer.confirm_quit.set_hover(over) {
+                        route.request_overlay_redraw();
+                    }
+                    return;
+                }
+
+                if route.path != RoutePath::Terminal {
                     route.window.winit_window.set_cursor(CursorIcon::Default);
                     return;
                 }
@@ -2493,6 +2533,12 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
             .values()
             .any(|route| route.quit_requested)
         {
+            // Custom: hide the windows before tearing down the GPU surfaces,
+            // otherwise Windows briefly shows a blank/white patch where the
+            // last overlay (the quit prompt) was drawn.
+            for route in self.router.routes.values() {
+                route.window.winit_window.set_visible(false);
+            }
             event_loop.exit();
             return;
         }
