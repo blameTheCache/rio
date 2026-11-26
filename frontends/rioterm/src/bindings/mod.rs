@@ -258,6 +258,7 @@ impl From<String> for Action {
             "scrolltobottom" => Some(Action::ScrollToBottom),
             "splitright" => Some(Action::SplitRight),
             "splitdown" => Some(Action::SplitDown),
+            "splitgrid" => Some(Action::SplitGrid),
             "selectnextsplit" => Some(Action::SelectNextSplit),
             "selectprevsplit" => Some(Action::SelectPrevSplit),
             "selectnextsplitortab" => Some(Action::SelectNextSplitOrTab),
@@ -495,6 +496,9 @@ pub enum Action {
 
     /// Split vertically
     SplitDown,
+
+    /// Open a new tab split into a 2x2 grid
+    SplitGrid,
 
     /// Select next split
     SelectNextSplit,
@@ -1317,6 +1321,7 @@ pub fn platform_key_bindings(
             KeyBinding;
             "r", ModifiersState::CONTROL | ModifiersState::SHIFT, ~BindingMode::SEARCH, ~BindingMode::VI; Action::SplitRight;
             "d", ModifiersState::CONTROL | ModifiersState::SHIFT, ~BindingMode::SEARCH, ~BindingMode::VI; Action::SplitDown;
+            "g", ModifiersState::CONTROL | ModifiersState::SHIFT, ~BindingMode::SEARCH, ~BindingMode::VI; Action::SplitGrid;
             "]", ModifiersState::CONTROL | ModifiersState::SHIFT, ~BindingMode::SEARCH, ~BindingMode::VI; Action::SelectNextSplit;
             "[", ModifiersState::CONTROL | ModifiersState::SHIFT, ~BindingMode::SEARCH, ~BindingMode::VI; Action::SelectPrevSplit;
             Key::Named(ArrowUp), ModifiersState::CONTROL | ModifiersState::SHIFT | ModifiersState::ALT, ~BindingMode::SEARCH, ~BindingMode::VI; Action::MoveDividerUp;

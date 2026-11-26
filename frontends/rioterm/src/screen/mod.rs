@@ -1282,6 +1282,9 @@ impl Screen<'_> {
                     Act::SplitDown => {
                         self.split_down();
                     }
+                    Act::SplitGrid => {
+                        self.split_grid(clipboard);
+                    }
                     Act::MoveDividerUp => {
                         // User wants divider to move up visually, which means expanding the bottom split
                         self.move_divider_down();
@@ -1651,6 +1654,20 @@ impl Screen<'_> {
             .split(rich_text_id, true, &mut self.sugarloaf);
 
         self.refresh_titles();
+        self.mark_dirty();
+    }
+
+    /// Open a new tab and split it into a 2x2 grid (custom).
+    /// Same order as pressing: split right, prev split, split down,
+    /// next split x2, split down.
+    pub fn split_grid(&mut self, clipboard: &mut Clipboard) {
+        self.create_tab(clipboard);
+        self.split_right(); // [L | R], focus R
+        self.context_manager.select_prev_split(); // focus L
+        self.split_down(); // L -> TL / BL, focus BL
+        self.context_manager.select_next_split();
+        self.context_manager.select_next_split(); // focus R
+        self.split_down(); // R -> TR / BR, focus BR
         self.mark_dirty();
     }
 
