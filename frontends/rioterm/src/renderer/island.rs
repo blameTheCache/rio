@@ -63,6 +63,19 @@ const GIT_GAP: f32 = 14.0;
 /// testing between frames uses the same geometry that was drawn.
 static GIT_RESERVE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
+/// Custom: x range (logical px, f32 bits) where the git segment was last
+/// drawn; 0..0 when it isn't showing. Read by the click handler.
+static GIT_HIT_START: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+static GIT_HIT_END: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// Custom: is `x` (logical px) over the git segment?
+pub fn git_segment_hit(x: f32) -> bool {
+    use std::sync::atomic::Ordering::Relaxed;
+    let start = f32::from_bits(GIT_HIT_START.load(Relaxed));
+    let end = f32::from_bits(GIT_HIT_END.load(Relaxed));
+    end > start && x >= start - 4.0 && x <= end + 4.0
+}
+
 fn right_reserve() -> f32 {
     CLOCK_RESERVE + f32::from_bits(GIT_RESERVE.load(std::sync::atomic::Ordering::Relaxed))
 }
@@ -428,6 +441,7 @@ pub struct Island {
     pub activity_color: [f32; 4],
     pub git_dirty_color: [f32; 4],
     pub git_sync_color: [f32; 4],
+    pub git_removed_color: [f32; 4],
     /// Custom: short message shown at the right of the strip (e.g. after
     /// copying the last command's output), with when it was set.
     notice: Option<(String, Instant)>,
@@ -493,6 +507,7 @@ impl Island {
             activity_color: [0.651, 0.890, 0.631, 1.0],
             git_dirty_color: [0.976, 0.886, 0.686, 1.0],
             git_sync_color: [0.537, 0.706, 0.980, 1.0],
+            git_removed_color: [0.953, 0.545, 0.659, 1.0],
             notice: None,
             progress_state: None,
             progress_value: None,
@@ -531,7 +546,14 @@ impl Island {
     }
 
     /// Custom: activity dot / git segment colours from the theme.
-    pub fn set_accents(&mut self, green: [f32; 4], yellow: [f32; 4], blue: [f32; 4]) {
+    pub fn set_accents(
+        &mut self,
+        green: [f32; 4],
+        yellow: [f32; 4],
+        blue: [f32; 4],
+        red: [f32; 4],
+    ) {
+        self.git_removed_color = red;
         self.activity_color = green;
         self.git_dirty_color = yellow;
         self.git_sync_color = blue;
@@ -1203,48 +1225,92 @@ impl Island {
         // CLOCK_RESERVE in tab_strip_layout). Refreshes on any redraw.
         // Custom: git segment (branch, changes, ahead/behind) for the
         // focused pane's folder, or a short notice, left of the clock.
-        // Its width feeds GIT_RESERVE so tabs never run underneath it.
+        // Drawn as a soft pill like the tabs: accent icon, bold branch,
+        // then compact stats. Its width feeds GIT_RESERVE so tabs never
+        // run underneath it.
         {
-            let opts = |c: [f32; 4]| DrawOpts {
-                font_size: TITLE_FONT_SIZE,
-                color: color_u8(c),
-                ..DrawOpts::default()
-            };
-            let mut runs: Vec<(String, [f32; 4])> = Vec::new();
+            // (leading gap, text, colour, bold)
+            let mut runs: Vec<(f32, String, [f32; 4], bool)> = Vec::new();
+            let mut is_git = false;
+            const ICON_TO_TEXT: f32 = 5.0;
+            const STAT_GAP: f32 = 9.0;
+            const PAIR_GAP: f32 = 4.0;
             if let Some((text, at)) = &self.notice {
                 if at.elapsed() < std::time::Duration::from_millis(2000) {
-                    runs.push(("\u{f0c5} ".to_string(), self.activity_color));
-                    runs.push((text.clone(), self.active_text_color));
+                    runs.push((0.0, "\u{f0c5}".to_string(), self.activity_color, false));
+                    runs.push((ICON_TO_TEXT, text.clone(), self.active_text_color, false));
                 }
             }
             if runs.is_empty() {
                 self.notice = None;
                 let cwd = context_manager.current().cwd.clone();
                 if let Some(info) = cwd.as_deref().and_then(crate::git_info::info_for) {
-                    runs.push(("\u{e725} ".to_string(), self.inactive_text_color));
-                    runs.push((info.branch.clone(), self.inactive_text_color));
+                    is_git = true;
+                    runs.push((0.0, "\u{e725}".to_string(), self.git_sync_color, false));
+                    runs.push((ICON_TO_TEXT, info.branch.clone(), self.active_text_color, true));
+                    if info.added > 0 {
+                        runs.push((STAT_GAP, format!("+{}", info.added), self.activity_color, false));
+                    }
+                    if info.removed > 0 {
+                        let gap = if info.added > 0 { PAIR_GAP } else { STAT_GAP };
+                        runs.push((gap, format!("\u{2212}{}", info.removed), self.git_removed_color, false));
+                    }
                     if info.changed > 0 {
-                        runs.push((format!("  \u{f444} {}", info.changed), self.git_dirty_color));
+                        runs.push((STAT_GAP, format!("\u{f444} {}", info.changed), self.git_dirty_color, false));
                     }
                     if info.ahead > 0 {
-                        runs.push((format!("  \u{f062}{}", info.ahead), self.git_sync_color));
+                        runs.push((STAT_GAP, format!("\u{f062}{}", info.ahead), self.git_sync_color, false));
                     }
                     if info.behind > 0 {
-                        runs.push((format!("  \u{f063}{}", info.behind), self.git_sync_color));
+                        let gap = if info.ahead > 0 { PAIR_GAP } else { STAT_GAP };
+                        runs.push((gap, format!("\u{f063}{}", info.behind), self.git_sync_color, false));
                     }
                 }
             }
+            let font_size = TITLE_FONT_SIZE - 0.5;
+            let opts = |c: [f32; 4], bold: bool| DrawOpts {
+                font_size,
+                color: color_u8(c),
+                bold,
+                ..DrawOpts::default()
+            };
             let widths: Vec<f32> = runs
                 .iter()
-                .map(|(t, c)| sugarloaf.text_mut().measure(t, &opts(*c)))
+                .map(|(gap, t, c, b)| gap + sugarloaf.text_mut().measure(t, &opts(*c, *b)))
                 .collect();
-            let total: f32 = widths.iter().sum();
-            let reserve = if runs.is_empty() { 0.0 } else { (total + GIT_GAP).ceil() };
+            let content: f32 = widths.iter().sum();
+            const PILL_PAD_X: f32 = 10.0;
+            let pill_w = if runs.is_empty() { 0.0 } else { (content + PILL_PAD_X * 2.0).ceil() };
+            let reserve = if runs.is_empty() { 0.0 } else { pill_w + GIT_GAP };
             GIT_RESERVE.store(reserve.to_bits(), std::sync::atomic::Ordering::Relaxed);
-            let mut x = (window_width / scale_factor) - ISLAND_MARGIN_RIGHT - CLOCK_RESERVE - total;
-            let y = (ISLAND_HEIGHT / 2.0) - (TITLE_FONT_SIZE / 2.0);
-            for ((text, color), w) in runs.iter().zip(widths) {
-                sugarloaf.text_mut().draw(x, y, text, &opts(*color));
+
+            let pill_x = (window_width / scale_factor) - ISLAND_MARGIN_RIGHT - CLOCK_RESERVE - pill_w;
+            {
+                use std::sync::atomic::Ordering::Relaxed;
+                let (start, end) = if is_git { (pill_x, pill_x + pill_w) } else { (0.0, 0.0) };
+                GIT_HIT_START.store(start.to_bits(), Relaxed);
+                GIT_HIT_END.store(end.to_bits(), Relaxed);
+            }
+            if !runs.is_empty() {
+                // Same shape and fill as an inactive tab island.
+                let (_, py, _, ph, _) = island_rect(0.0, 100.0);
+                let fills = island_fills(bg_color);
+                sugarloaf.rounded_rect(
+                    None,
+                    pill_x,
+                    py,
+                    pill_w,
+                    ph,
+                    fills.inactive,
+                    0.0,
+                    ph / 2.0,
+                    0,
+                );
+            }
+            let y = (ISLAND_HEIGHT / 2.0) - (font_size / 2.0);
+            let mut x = pill_x + PILL_PAD_X;
+            for ((gap, text, color, bold), w) in runs.iter().zip(widths) {
+                sugarloaf.text_mut().draw(x + gap, y, text, &opts(*color, *bold));
                 x += w;
             }
         }

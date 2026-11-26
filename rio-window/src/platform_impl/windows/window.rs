@@ -171,6 +171,31 @@ impl Window {
         // `DwmSetWindowAttribute` returns `E_INVALIDARG` and the
         // backdrop silently does nothing — matches the no-op behaviour
         // of the previous stub.
+        // Custom: the system backdrop only fills the area DWM treats as
+        // frame. Without extending the frame over the whole client area
+        // ("sheet of glass", margins -1) the acrylic covers just the title
+        // bar and a translucent client shows the desktop unblurred. Also
+        // ask for the dark acrylic tint.
+        unsafe {
+            use windows_sys::Win32::Graphics::Dwm::DwmExtendFrameIntoClientArea;
+            use windows_sys::Win32::UI::Controls::MARGINS;
+            let m = if blur.is_enabled() { -1 } else { 0 };
+            let margins = MARGINS {
+                cxLeftWidth: m,
+                cxRightWidth: m,
+                cyTopHeight: m,
+                cyBottomHeight: m,
+            };
+            DwmExtendFrameIntoClientArea(self.hwnd(), &margins);
+            const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
+            let dark: i32 = 1;
+            DwmSetWindowAttribute(
+                self.hwnd(),
+                DWMWA_USE_IMMERSIVE_DARK_MODE,
+                &dark as *const _ as _,
+                mem::size_of::<i32>() as _,
+            );
+        }
         self.set_system_backdrop(if blur.is_enabled() {
             BackdropType::TransientWindow
         } else {

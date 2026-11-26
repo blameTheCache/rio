@@ -20,6 +20,10 @@ pub struct GitInfo {
     pub changed: u32,
     pub ahead: u32,
     pub behind: u32,
+    /// Lines added / removed vs HEAD (staged + unstaged), as in the diff
+    /// split. Untracked files aren't counted.
+    pub added: u32,
+    pub removed: u32,
 }
 
 struct Entry {
@@ -125,14 +129,14 @@ fn parse_head(head: &str) -> Option<String> {
     }
 }
 
-fn run_status(root: &Path) -> Option<GitInfo> {
+fn git_output(root: &Path, args: &[&str]) -> Option<String> {
     let mut cmd = std::process::Command::new("git");
     cmd.arg("-C")
         .arg(root)
         // Never run repo-configured fsmonitor hooks just because a pane
         // cd'd into a repo.
-        .args(["-c", "core.fsmonitor=false"])
-        .args(["--no-optional-locks", "status", "--porcelain=v2", "--branch"])
+        .args(["-c", "core.fsmonitor=false", "--no-optional-locks"])
+        .args(args)
         .stdin(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
     #[cfg(windows)]
@@ -145,7 +149,39 @@ fn run_status(root: &Path) -> Option<GitInfo> {
     if !out.status.success() {
         return None;
     }
-    parse_status(&String::from_utf8_lossy(&out.stdout))
+    Some(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+fn run_status(root: &Path) -> Option<GitInfo> {
+    let mut info = parse_status(&git_output(root, &["status", "--porcelain=v2", "--branch"])?)?;
+    // `HEAD` fails in a repo without commits; fall back to staged changes.
+    let stat = git_output(root, &["diff", "HEAD", "--shortstat"])
+        .or_else(|| git_output(root, &["diff", "--cached", "--shortstat"]));
+    if let Some(stat) = stat {
+        let (added, removed) = parse_shortstat(&stat);
+        info.added = added;
+        info.removed = removed;
+    }
+    Some(info)
+}
+
+/// " 3 files changed, 121 insertions(+), 4 deletions(-)" -> (121, 4).
+fn parse_shortstat(text: &str) -> (u32, u32) {
+    let (mut added, mut removed) = (0, 0);
+    for part in text.split(',') {
+        let part = part.trim();
+        let n = part
+            .split_whitespace()
+            .next()
+            .and_then(|n| n.parse().ok())
+            .unwrap_or(0);
+        if part.contains("insertion") {
+            added = n;
+        } else if part.contains("deletion") {
+            removed = n;
+        }
+    }
+    (added, removed)
 }
 
 fn parse_status(text: &str) -> Option<GitInfo> {
@@ -196,6 +232,17 @@ mod tests {
         let info = parse_status(text).unwrap();
         assert_eq!(info.branch, "custom");
         assert_eq!((info.changed, info.ahead, info.behind), (2, 2, 1));
+    }
+
+    #[test]
+    fn parses_shortstat() {
+        assert_eq!(
+            parse_shortstat(" 4 files changed, 121 insertions(+), 3 deletions(-)\n"),
+            (121, 3)
+        );
+        assert_eq!(parse_shortstat(" 1 file changed, 1 insertion(+)\n"), (1, 0));
+        assert_eq!(parse_shortstat(" 1 file changed, 2 deletions(-)\n"), (0, 2));
+        assert_eq!(parse_shortstat(""), (0, 0));
     }
 
     #[test]

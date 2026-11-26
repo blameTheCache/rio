@@ -75,6 +75,8 @@ pub struct Context<T: EventListener> {
     /// Custom: working directory reported by the shell (OSC 7), copied out
     /// of the terminal so the tab strip can read it without locking.
     pub cwd: Option<std::path::PathBuf>,
+    /// Custom: this pane runs the git-diff viewer (closes on exit, no hold).
+    pub git_diff: bool,
     _io_thread: Option<JoinHandle<(Machine<teletypewriter::Pty, T>, performer::State)>>,
 }
 
@@ -215,6 +217,7 @@ pub fn create_dead_context<T: rio_backend::event::EventListener>(
         exited: false,
         last_output: None,
         cwd: None,
+        git_diff: false,
         _io_thread: None,
     }
 }
@@ -414,6 +417,7 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
             exited: false,
             last_output: None,
             cwd: None,
+            git_diff: false,
             _io_thread: io_thread,
         };
         context.title = ContextTitle {
@@ -549,7 +553,8 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
             return false;
         };
         let context = item.context_mut();
-        if context.exited {
+        // Custom: the git-diff viewer closes as soon as git exits.
+        if context.exited || context.git_diff {
             return false;
         }
         context.exited = true;
@@ -1381,6 +1386,58 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
                 tracing::error!("not able to create a new context");
             }
         }
+    }
+
+    /// Custom: split right with a pane that runs `program args` in
+    /// `working_dir` instead of the configured shell (e.g. `git diff`).
+    pub fn split_with_command(
+        &mut self,
+        rich_text_id: usize,
+        program: String,
+        args: Vec<String>,
+        working_dir: Option<String>,
+        sugarloaf: &mut Sugarloaf,
+    ) -> Option<usize> {
+        let mut cloned_config = self.config.clone();
+        cloned_config.shell = rio_backend::config::Shell {
+            program: Some(program),
+            args,
+        };
+        if working_dir.is_some() {
+            cloned_config.working_dir = working_dir;
+        }
+
+        let current = self.current();
+        let cursor = current.cursor_from_ref();
+        match ContextManager::create_context(
+            (&cursor, current.renderable_content.has_blinking_enabled),
+            self.event_proxy.clone(),
+            self.window_id,
+            rich_text_id,
+            self.current().dimension,
+            &cloned_config,
+        ) {
+            Ok(new_context) => {
+                let new_route_id = new_context.route_id;
+                self.contexts[self.current_index].split_right(new_context, sugarloaf);
+                self.current_route = new_route_id;
+                self.sync_window_title();
+                Some(new_route_id)
+            }
+            Err(..) => {
+                tracing::error!("not able to create a new context");
+                None
+            }
+        }
+    }
+
+    /// Custom: route id of a git-diff pane in the current tab, if any.
+    pub fn current_tab_git_diff(&self) -> Option<usize> {
+        self.contexts[self.current_index]
+            .contexts()
+            .values()
+            .find(|item| item.val.git_diff && !item.val.exited)
+            .map(|item| item.val.route_id)
     }
 
     pub fn split_from_config(

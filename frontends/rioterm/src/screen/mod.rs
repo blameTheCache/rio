@@ -555,7 +555,12 @@ impl Screen<'_> {
         self.renderer.is_window_focused = was_focused;
         if let Some(mut island) = old_island {
             island.update_colors(config.colors.tabs, config.colors.tabs_active);
-            island.set_accents(config.colors.green, config.colors.yellow, config.colors.blue);
+            island.set_accents(
+                config.colors.green,
+                config.colors.yellow,
+                config.colors.blue,
+                config.colors.red,
+            );
             island.max_tab_width = config.navigation.max_tab_width;
             self.renderer.island = Some(island);
         }
@@ -1639,6 +1644,114 @@ impl Screen<'_> {
             &mut self.sugarloaf,
         );
 
+        self.refresh_titles();
+        self.mark_dirty();
+    }
+
+    /// Custom: open a split on the right running `git diff HEAD` (staged +
+    /// unstaged changes, git's colours and pager) in the focused pane's
+    /// folder. The pane stays open after git exits so the diff can be read.
+    pub fn open_git_diff(&mut self) {
+        // Toggle: a diff already open in this tab is closed instead (sending
+        // `q` to its pager makes git exit, and the pane closes on exit).
+        if let Some(route_id) = self.context_manager.current_tab_git_diff() {
+            if let Some(item) = self.context_manager.get_by_route_id(route_id) {
+                item.val.messenger.send_write(b"q".as_slice());
+            }
+            return;
+        }
+
+        let notice = |screen: &mut Self, text: &str| {
+            if let Some(island) = screen.renderer.island.as_mut() {
+                island.set_notice(text.to_string());
+            }
+            screen.mark_dirty();
+        };
+
+        let Some(cwd) = self.context_manager.current().cwd.clone() else {
+            notice(self, "No folder for this pane");
+            return;
+        };
+
+        // Quick checks so the split never opens empty or on an error.
+        let git = |args: &[&str]| {
+            let mut cmd = std::process::Command::new("git");
+            cmd.arg("-C")
+                .arg(&cwd)
+                .args(["-c", "core.fsmonitor=false"])
+                .args(args)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null());
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+            }
+            cmd.status().ok().and_then(|s| s.code())
+        };
+        // Repo without commits yet: diff the staged files instead of HEAD.
+        let base: &[&str] = if git(&["rev-parse", "--verify", "-q", "HEAD"]) == Some(0) {
+            &["HEAD"]
+        } else {
+            &["--cached"]
+        };
+        let mut quiet = vec!["diff", "--quiet"];
+        quiet.extend_from_slice(base);
+        match git(&quiet) {
+            Some(0) => {
+                let untracked = crate::git_info::info_for(&cwd)
+                    .is_some_and(|i| i.changed > 0);
+                notice(
+                    self,
+                    if untracked {
+                        "No changes to diff (only untracked files)"
+                    } else {
+                        "No changes"
+                    },
+                );
+                return;
+            }
+            Some(1) => {}
+            _ => {
+                notice(self, "git diff failed here");
+                return;
+            }
+        }
+
+        let mut args: Vec<String> = [
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            "color.ui=always",
+            // Always page, even short diffs (git's default LESS=FRX would
+            // quit at once), so the split stays until you press q.
+            // Quoted by hand: Rio joins Windows args with plain spaces.
+            "-c",
+            "\"core.pager=less -R -+F -+X\"",
+            "diff",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        args.extend(base.iter().map(|s| s.to_string()));
+        args.push("--stat".into());
+        args.push("--patch".into());
+
+        let rich_text_id = next_rich_text_id();
+        if let Some(route_id) = self.context_manager.split_with_command(
+            rich_text_id,
+            "git".to_string(),
+            args,
+            Some(cwd.to_string_lossy().to_string()),
+            &mut self.sugarloaf,
+        ) {
+            if let Some(item) = self.context_manager.get_by_route_id(route_id) {
+                item.val.git_diff = true;
+                // Keep the git segment (and the toggle) while it's focused.
+                item.val.cwd = Some(cwd);
+            }
+        }
         self.refresh_titles();
         self.mark_dirty();
     }
@@ -3005,6 +3118,12 @@ impl Screen<'_> {
         }
 
         let mouse_x_unscaled = mouse_x as f32 / scale_factor;
+
+        // Custom: clicking the git segment opens `git diff` in a split.
+        if island_visible && !is_right_click && island::git_segment_hit(mouse_x_unscaled) {
+            self.open_git_diff();
+            return true;
+        }
 
         // Island isn't painted (hide_if_single + single tab). On macOS the
         // terminal still starts below this band, so it remains custom window

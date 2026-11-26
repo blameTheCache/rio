@@ -235,7 +235,12 @@ impl Renderer {
                 config.navigation.hide_if_single,
                 config.navigation.max_tab_width,
             );
-            island.set_accents(named_colors.green, named_colors.yellow, named_colors.blue);
+            island.set_accents(
+                named_colors.green,
+                named_colors.yellow,
+                named_colors.blue,
+                named_colors.red,
+            );
             Some(island)
         } else {
             None
