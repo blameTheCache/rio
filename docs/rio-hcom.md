@@ -71,6 +71,10 @@ Put a copy of `team.cmd` (pointing at `team.py`) on PATH, e.g. in
 
 - `team up`, run in a Rio pane in the project folder, starts Claude, Codex
   and Antigravity (with its `--hcom-prompt`) as splits of that window.
+  Codex and agy start with `--dangerously-bypass-approvals-and-sandbox`
+  and `--dangerously-skip-permissions`, so they never stop to ask before
+  running a command. They can run anything without asking; use it in git
+  projects. Launched any other way, they still ask.
   Rio's `startup-layout`/`startup-commands` should then stay empty: agents
   typed in by Rio at startup aren't connected to hcom.
 - `team <prompt>` sends the prompt to every agent as `bigboss` (hcom's
