@@ -54,8 +54,9 @@ the agents to share a `TEAM.md` in the project root:
 - `## Now`: one line per agent, `- <name>: <task> - files: <paths>`, removed when done
 - `## Notes`: decisions, broken things and handoffs, signed with the agent's name
 
-The rules: read it before starting a task, don't edit files another agent
-lists, message that agent instead, and never commit the file. View or
+The rules: read it before starting a task; if another agent already lists
+a file, don't list or edit it yourself, message that agent and wait for
+their release; never commit the file. View or
 change the text with `hcom config notes`.
 
 This is a convention, not a lock: an agent that skips it can still
