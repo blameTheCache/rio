@@ -125,6 +125,13 @@ fn resolve_working_dir(path: &str) -> Option<String> {
 }
 
 impl Overrides {
+    /// Custom: true when Rio was launched with `-e <command>`. Such a
+    /// window belongs to that one command (e.g. an hcom agent), so the
+    /// configured startup layout and startup commands must not apply.
+    pub fn has_command(&self) -> bool {
+        self.shell.is_some()
+    }
+
     /// Applies the platform blocks, then the launch flags, to a freshly
     /// loaded config.
     pub fn apply(&self, config: &mut rio_backend::config::Config) {
@@ -202,6 +209,15 @@ mod tests {
         overrides.apply(&mut config);
         assert_eq!(config.shell.program.as_deref(), Some("htop"));
         assert!(!config.use_fork);
+    }
+
+    #[test]
+    fn command_flag_skips_startup_panes() {
+        assert!(options(&["-e", "powershell", "-File", "x.ps1"])
+            .overrides()
+            .has_command());
+        assert!(!options(&[]).overrides().has_command());
+        assert!(!options(&["--title=x"]).overrides().has_command());
     }
 
     #[test]

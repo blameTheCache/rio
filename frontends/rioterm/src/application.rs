@@ -487,9 +487,19 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
         );
 
         if cause == StartCause::Init {
-            // Custom: open the first window with the configured panes.
-            let layout = self.config.navigation.startup_layout.clone();
-            let commands = self.config.navigation.startup_commands.clone();
+            // Custom: open the first window with the configured panes,
+            // unless Rio was launched to run one command (`-e`).
+            let skip = self.overrides.has_command();
+            let layout = if skip {
+                String::new()
+            } else {
+                self.config.navigation.startup_layout.clone()
+            };
+            let commands = if skip {
+                Vec::new()
+            } else {
+                self.config.navigation.startup_commands.clone()
+            };
             for route in self.router.routes.values_mut() {
                 if !layout.is_empty() {
                     route.window.screen.apply_startup_layout(&layout);
