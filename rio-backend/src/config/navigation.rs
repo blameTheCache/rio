@@ -178,6 +178,17 @@ pub struct Navigation {
     /// when few are open. Clamped to `[80.0, 280.0]` at load time.
     #[serde(default = "default_max_tab_width", rename = "max-tab-width")]
     pub max_tab_width: f32,
+    /// Custom: panes the first window opens with. "main-stack" = one
+    /// pane on the left and two stacked on the right; "grid" = 2x2.
+    /// Empty (default) = a single pane.
+    #[serde(default = "String::default", rename = "startup-layout")]
+    pub startup_layout: String,
+    /// Custom: a command typed into each startup pane, in pane order
+    /// (left, top-right, bottom-right for "main-stack"; row by row for
+    /// "grid"). Empty strings leave that pane at a plain prompt. The
+    /// shell stays underneath, so quitting the program returns to it.
+    #[serde(default = "Vec::default", rename = "startup-commands")]
+    pub startup_commands: Vec<String>,
 }
 
 impl Default for Navigation {
@@ -194,6 +205,8 @@ impl Default for Navigation {
             unfocused_split_fill: None,
             open_config_with_split: true,
             max_tab_width: default_max_tab_width(),
+            startup_layout: String::default(),
+            startup_commands: Vec::default(),
         }
     }
 }

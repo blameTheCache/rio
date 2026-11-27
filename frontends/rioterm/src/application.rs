@@ -487,6 +487,17 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
         );
 
         if cause == StartCause::Init {
+            // Custom: open the first window with the configured panes.
+            let layout = self.config.navigation.startup_layout.clone();
+            let commands = self.config.navigation.startup_commands.clone();
+            for route in self.router.routes.values_mut() {
+                if !layout.is_empty() {
+                    route.window.screen.apply_startup_layout(&layout);
+                }
+                if !commands.is_empty() {
+                    route.window.screen.run_startup_commands(&commands);
+                }
+            }
             self.setup_quake_hotkey();
         }
 

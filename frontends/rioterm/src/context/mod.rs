@@ -1497,6 +1497,17 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
         }
     }
 
+    /// Custom: route ids of the current tab's panes in creation order.
+    pub fn current_tab_route_ids(&self) -> Vec<usize> {
+        let mut ids: Vec<usize> = self.contexts[self.current_index]
+            .contexts()
+            .values()
+            .map(|item| item.val.route_id)
+            .collect();
+        ids.sort_unstable();
+        ids
+    }
+
     /// Custom: route id of a git-diff pane in the current tab, if any.
     pub fn current_tab_git_diff(&self) -> Option<usize> {
         self.contexts[self.current_index]

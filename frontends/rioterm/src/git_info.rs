@@ -155,8 +155,18 @@ fn git_output(root: &Path, args: &[&str]) -> Option<String> {
 fn run_status(root: &Path) -> Option<GitInfo> {
     let mut info = parse_status(&git_output(root, &["status", "--porcelain=v2", "--branch"])?)?;
     // `HEAD` fails in a repo without commits; fall back to staged changes.
-    let stat = git_output(root, &["diff", "HEAD", "--shortstat"])
-        .or_else(|| git_output(root, &["diff", "--cached", "--shortstat"]));
+    // Never run repo-configured external diff tools or textconv filters
+    // from a background refresh.
+    let stat = git_output(
+        root,
+        &["diff", "--no-ext-diff", "--no-textconv", "HEAD", "--shortstat"],
+    )
+    .or_else(|| {
+        git_output(
+            root,
+            &["diff", "--no-ext-diff", "--no-textconv", "--cached", "--shortstat"],
+        )
+    });
     if let Some(stat) = stat {
         let (added, removed) = parse_shortstat(&stat);
         info.added = added;

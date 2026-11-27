@@ -1709,7 +1709,7 @@ impl Screen<'_> {
         } else {
             &["--cached"]
         };
-        let mut quiet = vec!["diff", "--quiet"];
+        let mut quiet = vec!["diff", "--no-ext-diff", "--no-textconv", "--quiet"];
         quiet.extend_from_slice(base);
         match git(&quiet) {
             Some(0) => {
@@ -1743,6 +1743,10 @@ impl Screen<'_> {
             "-c",
             "\"core.pager=less -R -+F -+X\"",
             "diff",
+            // Custom: don't let a repo's own config run external diff
+            // tools or textconv filters when the pill is clicked.
+            "--no-ext-diff",
+            "--no-textconv",
         ]
         .iter()
         .map(|s| s.to_string())
@@ -1799,6 +1803,61 @@ impl Screen<'_> {
         self.context_manager.select_next_split(); // focus R
         self.split_down(); // R -> TR / BR, focus BR
         self.mark_dirty();
+    }
+
+    /// Custom: split the first tab into the configured startup layout,
+    /// leaving focus on the first (top-left) pane.
+    pub fn apply_startup_layout(&mut self, layout: &str) {
+        match layout.trim().to_ascii_lowercase().as_str() {
+            "main-stack" => {
+                self.split_right(); // [L | R], focus R
+                self.split_down(); // R -> TR / BR, focus BR
+                self.context_manager.select_prev_split(); // TR
+                self.context_manager.select_prev_split(); // L
+            }
+            "grid" => {
+                self.split_right(); // [L | R], focus R
+                self.context_manager.select_prev_split(); // focus L
+                self.split_down(); // L -> TL / BL, focus BL
+                self.context_manager.select_next_split();
+                self.context_manager.select_next_split(); // focus R
+                self.split_down(); // R -> TR / BR, focus BR
+                for _ in 0..3 {
+                    self.context_manager.select_prev_split(); // back to TL
+                }
+            }
+            "" | "single" => return,
+            other => {
+                tracing::warn!("unknown navigation.startup-layout {other:?}");
+                return;
+            }
+        }
+        self.mark_dirty();
+    }
+
+    /// Custom: type each startup command into its pane (pane order =
+    /// creation order) followed by Enter. The keys wait in the console
+    /// input buffer until the shell is ready to read them.
+    pub fn run_startup_commands(&mut self, commands: &[String]) {
+        let panes = self.context_manager.current_tab_route_ids();
+        for (route_id, command) in panes.into_iter().zip(commands) {
+            let command = command.trim();
+            if command.is_empty() {
+                continue;
+            }
+            // Typed verbatim into a shell: refuse control characters so a
+            // config value can't smuggle in extra lines (a second
+            // command), escape sequences or key chords.
+            if !startup_command_is_safe(command) {
+                tracing::warn!("startup command skipped (control characters): {command:?}");
+                continue;
+            }
+            if let Some(item) = self.context_manager.get_by_route_id(route_id) {
+                item.val
+                    .messenger
+                    .send_write(format!("{command}\r").into_bytes());
+            }
+        }
     }
 
     pub fn move_divider_up(&mut self) {
@@ -5295,5 +5354,34 @@ mod tests {
             at: std::time::Instant::now() - crate::constants::MULTI_CLICK_THRESHOLD * 2,
         };
         assert!(!stale.validates_double_click(origin));
+    }
+}
+
+/// Custom: a startup command may only hold printable text (no newlines,
+/// escapes or other control characters), so typing it runs exactly one
+/// command line.
+fn startup_command_is_safe(command: &str) -> bool {
+    !command.is_empty() && !command.chars().any(|c| c.is_control())
+}
+
+#[cfg(test)]
+mod custom_startup_command_tests {
+    use super::startup_command_is_safe;
+
+    #[test]
+    fn accepts_plain_commands() {
+        assert!(startup_command_is_safe("claude"));
+        assert!(startup_command_is_safe("codex --model gpt-5"));
+        assert!(startup_command_is_safe("agy"));
+    }
+
+    #[test]
+    fn rejects_control_characters() {
+        assert!(!startup_command_is_safe("claude\rrm -rf ~"));
+        assert!(!startup_command_is_safe("claude\nwhoami"));
+        assert!(!startup_command_is_safe("\u{1b}[200~evil"));
+        assert!(!startup_command_is_safe("codex\u{3}"));
+        assert!(!startup_command_is_safe("\u{7f}"));
+        assert!(!startup_command_is_safe(""));
     }
 }
