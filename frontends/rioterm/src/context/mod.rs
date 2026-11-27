@@ -265,10 +265,35 @@ fn current_index_after_tab_removal(current: usize, removed: usize) -> usize {
 // shell first lets both run at once. Its output waits in the ConPTY pipe
 // until the pane's reader thread starts. Taken by the next create_context
 // on this thread; anything left over is dropped, which closes the shell.
+// The tuple is (cols, rows, reserved route id, pty): the route id is taken
+// when the shell starts so its RIO_PANE_ID matches the pane it becomes.
+#[cfg(target_os = "windows")]
+type Prespawned = (u16, u16, usize, teletypewriter::Pty);
+
 #[cfg(target_os = "windows")]
 thread_local! {
-    static PRESPAWNED_PTY: std::cell::RefCell<Option<(u16, u16, teletypewriter::Pty)>> =
+    static PRESPAWNED_PTY: std::cell::RefCell<Option<Prespawned>> =
         const { std::cell::RefCell::new(None) };
+}
+
+/// Custom: the route id for a new pane: the one reserved by its early
+/// shell, or a fresh one.
+fn pane_route_id(reserved: Option<usize>) -> usize {
+    reserved.unwrap_or_else(|| ROUTE_ID_COUNTER.fetch_add(1, Ordering::SeqCst))
+}
+
+/// Custom: environment for a pane process: shell-integration vars plus
+/// RIO_IPC / RIO_PANE_ID (Windows, where `rio cli` is served).
+fn pane_spawn_env(
+    integration_env: &[(String, String)],
+    route_id: usize,
+) -> Option<Vec<(String, String)>> {
+    let mut env = integration_env.to_vec();
+    #[cfg(target_os = "windows")]
+    env.extend(crate::ipc::own_pane_env(route_id));
+    #[cfg(not(target_os = "windows"))]
+    let _ = route_id;
+    (!env.is_empty()).then_some(env)
 }
 
 /// Custom: start the shell for a pane of `dimension` now, ahead of
@@ -277,6 +302,11 @@ thread_local! {
 pub fn prespawn_pty(config: &ContextManagerConfig, dimension: &ContextDimension) {
     let cols: u16 = dimension.columns.try_into().unwrap_or(MIN_COLUMNS as u16);
     let rows: u16 = dimension.lines.try_into().unwrap_or(MIN_LINES as u16);
+    prespawn_pty_sized(config, cols, rows);
+}
+
+#[cfg(target_os = "windows")]
+fn prespawn_pty_sized(config: &ContextManagerConfig, cols: u16, rows: u16) {
     let integration = if config.shell_integration {
         crate::shell_integration::prepare(
             config.shell.program.as_deref(),
@@ -292,16 +322,18 @@ pub fn prespawn_pty(config: &ContextManagerConfig, dimension: &ContextDimension)
             config.shell.args.as_slice(),
         ),
     };
+    let route_id = pane_route_id(None);
     match create_pty(
         shell_program,
         shell_args.to_vec(),
         &config.working_dir,
-        (!integration.env.is_empty()).then(|| integration.env.clone()),
+        pane_spawn_env(&integration.env, route_id),
         cols,
         rows,
     ) {
         Ok(pty) => {
-            PRESPAWNED_PTY.with(|slot| *slot.borrow_mut() = Some((cols, rows, pty)));
+            PRESPAWNED_PTY
+                .with(|slot| *slot.borrow_mut() = Some((cols, rows, route_id, pty)));
         }
         Err(err) => tracing::warn!("early shell start failed, retrying later: {err:?}"),
     }
@@ -313,12 +345,13 @@ pub fn discard_prespawned_pty() {
     drop(PRESPAWNED_PTY.with(|slot| slot.borrow_mut().take()));
 }
 
+/// Returns the early shell and the route id reserved for it.
 #[cfg(target_os = "windows")]
-fn take_prespawned_pty(cols: u16, rows: u16) -> Option<teletypewriter::Pty> {
-    let (c, r, pty) = PRESPAWNED_PTY.with(|slot| slot.borrow_mut().take())?;
+fn take_prespawned_pty(cols: u16, rows: u16) -> Option<(usize, teletypewriter::Pty)> {
+    let (c, r, route_id, pty) = PRESPAWNED_PTY.with(|slot| slot.borrow_mut().take())?;
     // A different size means the layout changed in between; drop it
     // (closing that shell) and spawn a fresh one at the right size.
-    (c == cols && r == rows).then_some(pty)
+    (c == cols && r == rows).then_some((route_id, pty))
 }
 
 impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
@@ -331,7 +364,17 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
         dimension: ContextDimension,
         config: &ContextManagerConfig,
     ) -> Result<Context<T>, Box<dyn Error>> {
-        let route_id = ROUTE_ID_COUNTER.fetch_add(1, Ordering::SeqCst);
+        let cols: u16 = dimension.columns.try_into().unwrap_or(MIN_COLUMNS as u16);
+        let rows: u16 = dimension.lines.try_into().unwrap_or(MIN_LINES as u16);
+
+        // Custom: an early shell started for this size brings the route id
+        // it was given (its RIO_PANE_ID), so the pane keeps that id.
+        #[cfg(target_os = "windows")]
+        let mut prespawned = take_prespawned_pty(cols, rows);
+        #[cfg(target_os = "windows")]
+        let route_id = pane_route_id(prespawned.as_ref().map(|(id, _)| *id));
+        #[cfg(not(target_os = "windows"))]
+        let route_id = pane_route_id(None);
 
         #[cfg(test)]
         if config.dead_pty {
@@ -344,8 +387,6 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
             ));
         }
 
-        let cols: u16 = dimension.columns.try_into().unwrap_or(MIN_COLUMNS as u16);
-        let rows: u16 = dimension.lines.try_into().unwrap_or(MIN_LINES as u16);
         #[cfg(not(target_os = "windows"))]
         let initial_winsize = crate::renderer::utils::terminal_dimensions(&dimension);
 
@@ -429,13 +470,12 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
         {
             // Custom: use the shell Screen::new started before GPU setup,
             // if there is one for this size.
-            let prespawned = take_prespawned_pty(cols, rows);
-            pty = match prespawned.map(Ok).unwrap_or_else(|| {
+            pty = match prespawned.take().map(|(_, pty)| Ok(pty)).unwrap_or_else(|| {
                 create_pty(
                     shell_program,
                     shell_args.to_vec(),
                     &config.working_dir,
-                    (!integration.env.is_empty()).then(|| integration.env.clone()),
+                    pane_spawn_env(&integration.env, route_id),
                     cols,
                     rows,
                 )
@@ -1725,6 +1765,28 @@ pub fn process_open_url(
 pub mod test {
     use super::*;
     use crate::event::VoidListener;
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn prespawned_pane_keeps_reserved_id() {
+        let config = ContextManagerConfig {
+            shell: rio_backend::config::Shell {
+                program: Some("cmd".into()),
+                args: vec!["/c".into(), "exit".into()],
+            },
+            shell_integration: false,
+            ..ContextManagerConfig::default()
+        };
+        prespawn_pty_sized(&config, 80, 24);
+        let (reserved, _pty) =
+            take_prespawned_pty(80, 24).expect("prespawned shell should be kept");
+        assert_eq!(pane_route_id(Some(reserved)), reserved);
+        assert!(pane_route_id(None) > reserved);
+        // A size change drops the early shell, so nothing is left to take.
+        prespawn_pty_sized(&config, 80, 24);
+        assert!(take_prespawned_pty(100, 30).is_none());
+        assert!(take_prespawned_pty(80, 24).is_none());
+    }
 
     #[test]
     fn test_capacity() {
