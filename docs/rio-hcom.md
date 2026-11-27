@@ -69,6 +69,10 @@ overwrite another's work. Claude Code may ask permission before writing
 Put a copy of `team.cmd` (pointing at `team.py`) on PATH, e.g. in
 `~/.local/bin`.
 
+- `team up`, run in a Rio pane in the project folder, starts Claude, Codex
+  and Antigravity (with its `--hcom-prompt`) as splits of that window.
+  Rio's `startup-layout`/`startup-commands` should then stay empty: agents
+  typed in by Rio at startup aren't connected to hcom.
 - `team <prompt>` sends the prompt to every agent as `bigboss` (hcom's
   name for you, so the agents can reply), then nudges any idle Antigravity
   agent that has the message unread.

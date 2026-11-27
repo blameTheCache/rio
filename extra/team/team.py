@@ -1,5 +1,7 @@
 """team: one prompt to every hcom agent, and a live board.
 
+    team up            start Claude, Codex and Antigravity here, as splits
+                       of this Rio window (run it in the project folder)
     team <prompt...>   send the prompt to all agents as bigboss, then nudge
                        idle Antigravity agents (they don't wake for mail)
     team board         live view: agents with their model, TEAM.md, messages
@@ -20,6 +22,26 @@ NUDGE = "You have a new hcom message. Read it and act on it."
 TAIL_BYTES = 256 * 1024
 MODEL_RE = re.compile(r'"model"\s*:\s*"([^"]+)"')
 ICONS = {"active": "▶", "listening": "◉", "blocked": "■", "inactive": "○"}
+
+
+AGY_PROMPT = "You're connected to hcom. Reply OK, then wait for messages."
+
+
+def up_commands():
+    """The hcom launches for `team up`. agy needs a first prompt for its
+    hooks to register."""
+    return [
+        ["hcom", "claude"],
+        ["hcom", "codex"],
+        ["hcom", "agy", "--hcom-prompt", AGY_PROMPT],
+    ]
+
+
+def up_problem(env):
+    """Why `team up` can't run here, or None."""
+    if not env.get("RIO_IPC"):
+        return "run `team up` inside a Rio pane (RIO_IPC is not set)"
+    return None
 
 
 def latest_model(text):
@@ -156,6 +178,22 @@ def send_all(prompt):
     return 0
 
 
+def up():
+    problem = up_problem(os.environ)
+    if problem:
+        print(f"team: {problem}", file=sys.stderr)
+        return 1
+    failed = 0
+    for cmd in up_commands():
+        print(f"starting {cmd[1]}...", flush=True)
+        result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+        lines = (result.stdout + result.stderr).splitlines()
+        keep = [l for l in lines if l.startswith(("Names:", "Launch ready", "Error"))]
+        print("  " + "\n  ".join(keep or lines[-2:]))
+        failed += result.returncode != 0
+    return 1 if failed else 0
+
+
 def board(given_dir, interval):
     try:
         while True:
@@ -182,6 +220,8 @@ def main(argv):
     if not argv or argv[0] in ("-h", "--help"):
         print(__doc__.strip())
         return 0 if argv else 2
+    if argv == ["up"]:
+        return up()
     if argv[0] == "board":
         given = argv[argv.index("--dir") + 1] if "--dir" in argv[:-1] else None
         return board(given, 2.0)
