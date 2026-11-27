@@ -34,6 +34,12 @@ pub struct CliArgs {
 
 #[derive(Subcommand, Debug)]
 pub enum CliAction {
+    /// Check that a Rio is listening; prints `ok`
+    Ping {
+        /// Pipe of the Rio to talk to (defaults to $RIO_IPC)
+        #[clap(long)]
+        pipe: Option<String>,
+    },
     /// Open a split running a command; prints the new pane id
     Split {
         /// Split downwards instead of to the right
