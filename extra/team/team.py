@@ -29,11 +29,14 @@ AGY_PROMPT = "You're connected to hcom. Reply OK, then wait for messages."
 
 def up_commands():
     """The hcom launches for `team up`. agy needs a first prompt for its
-    hooks to register."""
+    hooks to register. Codex and agy run without approval prompts (the
+    user's choice): agy otherwise stops on every `hcom send`, because its
+    `command(hcom send)` allow rule isn't honoured. Only these sessions."""
     return [
         ["hcom", "claude"],
-        ["hcom", "codex"],
-        ["hcom", "agy", "--hcom-prompt", AGY_PROMPT],
+        # --go: with extra flags hcom only previews the launch otherwise
+        ["hcom", "codex", "--go", "--dangerously-bypass-approvals-and-sandbox"],
+        ["hcom", "agy", "--go", "--dangerously-skip-permissions", "--hcom-prompt", AGY_PROMPT],
     ]
 
 

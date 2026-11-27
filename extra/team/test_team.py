@@ -29,8 +29,17 @@ class Up(unittest.TestCase):
     def test_starts_claude_codex_and_agy_with_its_prompt(self):
         cmds = team.up_commands()
         self.assertEqual([c[:2] for c in cmds], [["hcom", "claude"], ["hcom", "codex"], ["hcom", "agy"]])
-        self.assertEqual(cmds[2][2], "--hcom-prompt")
-        self.assertIn("wait for messages", cmds[2][3])
+        agy = cmds[2]
+        self.assertIn("wait for messages", agy[agy.index("--hcom-prompt") + 1])
+
+    def test_codex_and_agy_run_without_approval_prompts(self):
+        claude, codex, agy = team.up_commands()
+        self.assertEqual(claude, ["hcom", "claude"])
+        self.assertIn("--dangerously-bypass-approvals-and-sandbox", codex)
+        self.assertIn("--dangerously-skip-permissions", agy)
+        # hcom only previews a launch with extra flags unless told --go
+        self.assertEqual(codex[2], "--go")
+        self.assertEqual(agy[2], "--go")
 
     def test_refuses_outside_a_rio_pane(self):
         self.assertIn("Rio", team.up_problem({}))
