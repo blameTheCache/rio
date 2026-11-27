@@ -46,6 +46,22 @@ Antigravity needs `--hcom-prompt` (its hooks register on the first
 prompt), and it doesn't wake by itself for a message while idle. Nudge it:
 `hcom term inject <name> "You have a new hcom message. Read it and reply." --enter`.
 
+## Team board (TEAM.md)
+
+hcom's `notes` setting is added to every agent's startup context. It tells
+the agents to share a `TEAM.md` in the project root:
+
+- `## Now`: one line per agent, `- <name>: <task> - files: <paths>`, removed when done
+- `## Notes`: decisions, broken things and handoffs, signed with the agent's name
+
+The rules: read it before starting a task, don't edit files another agent
+lists, message that agent instead, and never commit the file. View or
+change the text with `hcom config notes`.
+
+This is a convention, not a lock: an agent that skips it can still
+overwrite another's work. Claude Code may ask permission before writing
+`TEAM.md`; allow it, or Claude can't post to the board.
+
 ## Gotchas
 
 - `rio.exe` is a windowed program, so PowerShell doesn't wait for it or
