@@ -260,6 +260,67 @@ fn current_index_after_tab_removal(current: usize, removed: usize) -> usize {
     }
 }
 
+// Custom: a shell started before GPU setup (Windows). GPU init takes
+// ~1-1.5 s here and the shell ~0.3 s to print its prompt, so starting the
+// shell first lets both run at once. Its output waits in the ConPTY pipe
+// until the pane's reader thread starts. Taken by the next create_context
+// on this thread; anything left over is dropped, which closes the shell.
+#[cfg(target_os = "windows")]
+thread_local! {
+    static PRESPAWNED_PTY: std::cell::RefCell<Option<(u16, u16, teletypewriter::Pty)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Custom: start the shell for a pane of `dimension` now, ahead of
+/// renderer setup. Failure is harmless: create_context spawns normally.
+#[cfg(target_os = "windows")]
+pub fn prespawn_pty(config: &ContextManagerConfig, dimension: &ContextDimension) {
+    let cols: u16 = dimension.columns.try_into().unwrap_or(MIN_COLUMNS as u16);
+    let rows: u16 = dimension.lines.try_into().unwrap_or(MIN_LINES as u16);
+    let integration = if config.shell_integration {
+        crate::shell_integration::prepare(
+            config.shell.program.as_deref(),
+            &config.shell.args,
+        )
+    } else {
+        crate::shell_integration::SpawnIntegration::default()
+    };
+    let (shell_program, shell_args) = match &integration.command {
+        Some((program, args)) => (program.as_deref(), args.as_slice()),
+        None => (
+            config.shell.program.as_deref(),
+            config.shell.args.as_slice(),
+        ),
+    };
+    match create_pty(
+        shell_program,
+        shell_args.to_vec(),
+        &config.working_dir,
+        (!integration.env.is_empty()).then(|| integration.env.clone()),
+        cols,
+        rows,
+    ) {
+        Ok(pty) => {
+            PRESPAWNED_PTY.with(|slot| *slot.borrow_mut() = Some((cols, rows, pty)));
+        }
+        Err(err) => tracing::warn!("early shell start failed, retrying later: {err:?}"),
+    }
+}
+
+/// Custom: drop an early shell nobody took (e.g. the screen failed).
+#[cfg(target_os = "windows")]
+pub fn discard_prespawned_pty() {
+    drop(PRESPAWNED_PTY.with(|slot| slot.borrow_mut().take()));
+}
+
+#[cfg(target_os = "windows")]
+fn take_prespawned_pty(cols: u16, rows: u16) -> Option<teletypewriter::Pty> {
+    let (c, r, pty) = PRESPAWNED_PTY.with(|slot| slot.borrow_mut().take())?;
+    // A different size means the layout changed in between; drop it
+    // (closing that shell) and spawn a fresh one at the right size.
+    (c == cols && r == rows).then_some(pty)
+}
+
 impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
     #[inline]
     fn create_context(
@@ -366,14 +427,19 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
 
         #[cfg(target_os = "windows")]
         {
-            pty = match create_pty(
-                shell_program,
-                shell_args.to_vec(),
-                &config.working_dir,
-                (!integration.env.is_empty()).then(|| integration.env.clone()),
-                cols,
-                rows,
-            ) {
+            // Custom: use the shell Screen::new started before GPU setup,
+            // if there is one for this size.
+            let prespawned = take_prespawned_pty(cols, rows);
+            pty = match prespawned.map(Ok).unwrap_or_else(|| {
+                create_pty(
+                    shell_program,
+                    shell_args.to_vec(),
+                    &config.working_dir,
+                    (!integration.env.is_empty()).then(|| integration.env.clone()),
+                    cols,
+                    rows,
+                )
+            }) {
                 Ok(created_pty) => created_pty,
                 Err(err) => {
                     tracing::error!("{err:?}");

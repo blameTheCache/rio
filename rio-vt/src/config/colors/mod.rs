@@ -2,7 +2,6 @@ pub mod defaults;
 pub mod term;
 
 use defaults::*;
-use regex::Regex;
 use serde::Serialize;
 use serde::{de, Deserialize};
 use std::num::ParseIntError;
@@ -516,16 +515,19 @@ impl ColorBuilder {
 
     pub fn from_hex(mut hex: String, conversion_type: Format) -> Result<Self, String> {
         let mut alpha: f64 = 1.0;
-        let non_hex_chars = Regex::new(r"(?i)[^#a-f\d]").unwrap();
 
-        // match valid 6 or 8 hex characters
-        let valid_hex_size = Regex::new(r"(?i)^#?[a-f\d]{6}([a-f\d]{2})?$").unwrap();
-
-        if non_hex_chars.is_match(&hex) {
+        // Custom: plain character checks instead of compiling two regexes
+        // on every call. Config + themes parse ~100 colours at startup and
+        // the regex compiles alone cost ~150 ms of launch time.
+        if !hex.chars().all(|c| c == '#' || c.is_ascii_hexdigit()) {
             return Err(String::from("Error: Character is not valid"));
         }
 
-        if !valid_hex_size.is_match(&hex) {
+        // match valid 6 or 8 hex characters, optionally after one leading '#'
+        let digits = hex.strip_prefix('#').unwrap_or(&hex);
+        if !(digits.len() == 6 || digits.len() == 8)
+            || !digits.chars().all(|c| c.is_ascii_hexdigit())
+        {
             return Err(String::from("Error: Hex String size is not valid"));
         }
 

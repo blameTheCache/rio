@@ -216,26 +216,6 @@ impl Screen<'_> {
             prefer_alpha_capable_adapter: !window_should_be_opaque(config),
         };
 
-        let mut sugarloaf: Sugarloaf = match Sugarloaf::new(
-            sugarloaf_window,
-            sugarloaf_renderer,
-            font_library,
-            sugarloaf_layout,
-        ) {
-            Ok(instance) => instance,
-            Err(instance_with_errors) => {
-                sugarloaf_errors = Some(instance_with_errors.errors);
-                instance_with_errors.instance
-            }
-        };
-
-        #[cfg(wgpu_backend)]
-        sugarloaf.update_filters(config.renderer.filters.as_slice());
-
-        let mut renderer = Renderer::new(config);
-
-        let bindings = crate::bindings::default_key_bindings(config);
-
         let is_native = config.navigation.is_native();
 
         let (shell, working_dir) = process_open_url(
@@ -278,11 +258,15 @@ impl Screen<'_> {
             padding_y_bottom * scale as f32,
             config.margin.left * scale as f32,
         );
-        let (text_dimensions, cell_metrics) = sugarloaf.compute_cell_metrics(
-            config.fonts.size,
-            config.line_height,
-            scale as f32,
-        );
+        // Custom: straight from the font library (same call Sugarloaf
+        // makes), so it's known before the GPU is set up.
+        let (text_dimensions, cell_metrics) =
+            rio_backend::sugarloaf::layout::compute_cell_metrics(
+                font_library,
+                config.fonts.size,
+                config.line_height,
+                scale as f32,
+            );
         let context_dimension = ContextDimension::build(
             size.width as f32,
             size.height as f32,
@@ -292,6 +276,31 @@ impl Screen<'_> {
             config.fonts.size,
             margin,
         );
+
+        // Custom: start the shell now so it runs while the GPU initialises.
+        #[cfg(target_os = "windows")]
+        context::prespawn_pty(&context_manager_config, &context_dimension);
+
+        let mut sugarloaf: Sugarloaf = match Sugarloaf::new(
+            sugarloaf_window,
+            sugarloaf_renderer,
+            font_library,
+            sugarloaf_layout,
+        ) {
+            Ok(instance) => instance,
+            Err(instance_with_errors) => {
+                sugarloaf_errors = Some(instance_with_errors.errors);
+                instance_with_errors.instance
+            }
+        };
+
+        #[cfg(wgpu_backend)]
+        sugarloaf.update_filters(config.renderer.filters.as_slice());
+
+        let mut renderer = Renderer::new(config);
+
+        let bindings = crate::bindings::default_key_bindings(config);
+
 
         let cursor = Cursor {
             content: config.cursor.shape.into(),
@@ -309,7 +318,11 @@ impl Screen<'_> {
             context_dimension,
             scaled_margin,
             sugarloaf_errors,
-        )?;
+        );
+        // Custom: never leave an untaken early shell behind.
+        #[cfg(target_os = "windows")]
+        context::discard_prespawned_pty();
+        let context_manager = context_manager?;
 
         sugarloaf.set_window_opaque(window_should_be_opaque(config));
         sugarloaf.set_background_color(Some(renderer.dynamic_background.1));
