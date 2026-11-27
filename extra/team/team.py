@@ -186,7 +186,14 @@ def up():
     failed = 0
     for cmd in up_commands():
         print(f"starting {cmd[1]}...", flush=True)
-        result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+        result = subprocess.run(
+            cmd,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
         lines = (result.stdout + result.stderr).splitlines()
         keep = [l for l in lines if l.startswith(("Names:", "Launch ready", "Error"))]
         print("  " + "\n  ".join(keep or lines[-2:]))
