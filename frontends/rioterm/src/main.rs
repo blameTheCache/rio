@@ -20,6 +20,7 @@ mod mouse;
 mod panic;
 mod platform;
 mod renderer;
+mod rio_cli;
 mod router;
 mod scheduler;
 mod screen;
@@ -147,7 +148,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     // Load command line options.
-    let args = cli::Cli::parse();
+    let mut args = cli::Cli::parse();
+
+    // Custom: `rio cli …` acts on a running Rio and never opens a window.
+    if let Some(cli::CliCommand::Cli(cli_args)) = args.command.take() {
+        std::process::exit(rio_cli::run(cli_args));
+    }
 
     let write_config_path = args.window_options.terminal_options.write_config.clone();
     if let Some(config_path) = write_config_path {

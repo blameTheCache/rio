@@ -1,7 +1,7 @@
 // cli.rs was retired originally from https://github.com/alacritty/alacritty/blob/e35e5ad14fce8456afdd89f2b392b9924bb27471/alacritty/src/cli.rs
 // which is licensed under Apache 2.0 license.
 
-use clap::{Args, Parser, ValueHint};
+use clap::{Args, Parser, Subcommand, ValueHint};
 use rio_backend::config::Shell;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -12,6 +12,46 @@ pub struct Cli {
     /// Options which can be passed via IPC.
     #[clap(flatten)]
     pub window_options: WindowOptions,
+
+    /// Custom: `rio cli …` talks to an already running Rio instead of
+    /// opening a window.
+    #[clap(subcommand)]
+    pub command: Option<CliCommand>,
+}
+
+/// Custom: subcommands of the `rio` binary.
+#[derive(Subcommand, Debug)]
+pub enum CliCommand {
+    /// Control a running Rio (Windows only)
+    Cli(CliArgs),
+}
+
+#[derive(Args, Debug)]
+pub struct CliArgs {
+    #[clap(subcommand)]
+    pub action: CliAction,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum CliAction {
+    /// Open a split running a command; prints the new pane id
+    Split {
+        /// Split downwards instead of to the right
+        #[clap(long)]
+        down: bool,
+        /// Working directory for the command
+        #[clap(long, value_hint = ValueHint::DirPath)]
+        cwd: Option<String>,
+        /// Pane to split next to (defaults to $RIO_PANE_ID)
+        #[clap(long)]
+        target_pane: Option<usize>,
+        /// Pipe of the Rio to talk to (defaults to $RIO_IPC)
+        #[clap(long)]
+        pipe: Option<String>,
+        /// Executable and its arguments, after `--`
+        #[clap(last = true, required = true)]
+        cmd: Vec<String>,
+    },
 }
 
 #[derive(Serialize, Deserialize, Args, Default, Clone, Debug, PartialEq, Eq)]
@@ -218,6 +258,40 @@ mod tests {
             .has_command());
         assert!(!options(&[]).overrides().has_command());
         assert!(!options(&["--title=x"]).overrides().has_command());
+    }
+
+    #[test]
+    fn cli_parses_split() {
+        let cli = Cli::try_parse_from([
+            "rio", "cli", "split", "--cwd", "C:\\x", "--", "powershell", "-File",
+            "a b.ps1",
+        ])
+        .unwrap();
+        match cli.command {
+            Some(CliCommand::Cli(CliArgs {
+                action:
+                    CliAction::Split {
+                        cwd, cmd, down, ..
+                    },
+            })) => {
+                assert_eq!(cwd.as_deref(), Some("C:\\x"));
+                assert_eq!(cmd, ["powershell", "-File", "a b.ps1"]);
+                assert!(!down);
+            }
+            other => panic!("unexpected parse: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn plain_and_dash_e_launches_have_no_subcommand() {
+        assert!(Cli::try_parse_from(["rio"]).unwrap().command.is_none());
+        let cli =
+            Cli::try_parse_from(["rio", "-e", "powershell", "-File", "x.ps1"]).unwrap();
+        assert!(cli.command.is_none());
+        assert_eq!(
+            cli.window_options.terminal_options.command,
+            ["powershell", "-File", "x.ps1"]
+        );
     }
 
     #[test]
