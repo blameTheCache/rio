@@ -1774,9 +1774,10 @@ impl Screen<'_> {
         self.mark_dirty();
     }
 
-    /// Custom: open a `rio cli split` pane next to `target` (or the current
-    /// pane). `command_line` is already quoted for Windows. Returns the new
-    /// pane's route id once its process has started.
+    /// Custom: open a `rio cli split` pane in the tab of `target` (or the
+    /// current pane), splitting that tab's largest pane along its longer
+    /// side (see `ipc::choose_split`). `command_line` is already quoted for
+    /// Windows. Returns the new pane's route id once its process started.
     pub fn ipc_split(
         &mut self,
         target: Option<usize>,
@@ -1788,6 +1789,12 @@ impl Screen<'_> {
             if !self.context_manager.focus_route(route_id) {
                 return None;
             }
+        }
+        let source = self.context_manager.current_route();
+        let panes = self.context_manager.current_tab_panes();
+        let (split_route, down) = crate::ipc::choose_split(&panes, source, down)?;
+        if split_route != source {
+            self.context_manager.focus_route(split_route);
         }
         let rich_text_id = next_rich_text_id();
         let new_route = self.context_manager.split_with_command(

@@ -47,9 +47,43 @@ pub fn pick_target<W: Copy + PartialEq>(
         .ok_or_else(|| "no rio window".to_string())
 }
 
+/// Chooses which pane of a tab to split for a new agent, and whether
+/// downwards: the largest pane (the source pane wins ties), split along
+/// its longer side, so repeated splits stay a balanced grid instead of
+/// ever-thinner strips. `panes` are `(route_id, width_px, height_px)`.
+pub fn choose_split(
+    panes: &[(usize, f32, f32)],
+    source: usize,
+    force_down: bool,
+) -> Option<(usize, bool)> {
+    let area = |&(_, w, h): &(usize, f32, f32)| w * h;
+    let biggest = panes.iter().map(area).fold(0.0_f32, f32::max);
+    let &(route, width, height) = panes
+        .iter()
+        .find(|p| p.0 == source && area(p) >= biggest)
+        .or_else(|| panes.iter().find(|p| area(p) >= biggest))?;
+    Some((route, force_down || height >= width))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn split_goes_to_largest_pane_along_longer_side() {
+        // A wide window: the source pane is split sideways.
+        assert_eq!(choose_split(&[(1, 1600.0, 800.0)], 1, false), Some((1, false)));
+        // Source got narrow: the bigger neighbour is split, downwards
+        // when it is taller than wide.
+        let panes = [(1, 400.0, 800.0), (2, 800.0, 800.0), (3, 400.0, 900.0)];
+        assert_eq!(choose_split(&panes, 1, false), Some((2, true)));
+        // Ties keep the source pane.
+        let panes = [(1, 800.0, 800.0), (2, 800.0, 800.0)];
+        assert_eq!(choose_split(&panes, 2, false), Some((2, true)));
+        // --down is respected.
+        assert_eq!(choose_split(&[(1, 1600.0, 800.0)], 1, true), Some((1, true)));
+        assert_eq!(choose_split(&[], 1, false), None);
+    }
 
     const A: u8 = 1;
     const B: u8 = 2;

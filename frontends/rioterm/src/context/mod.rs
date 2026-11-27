@@ -1502,6 +1502,18 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
             .collect()
     }
 
+    /// Custom: `(route_id, width, height)` of every pane in the current tab.
+    pub fn current_tab_panes(&self) -> Vec<(usize, f32, f32)> {
+        self.contexts[self.current_index]
+            .contexts()
+            .values()
+            .map(|item| {
+                let d = &item.val.dimension;
+                (item.val.route_id, d.width, d.height)
+            })
+            .collect()
+    }
+
     /// Custom: switch to the tab and pane running `route_id`. Returns false
     /// (changing nothing) when no pane has that id.
     pub fn focus_route(&mut self, route_id: usize) -> bool {
