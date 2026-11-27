@@ -13,6 +13,9 @@ mod git_info;
 mod global_hotkey;
 mod hints;
 mod ime;
+// Custom: used by the pipe server and `rio cli` once they are wired up.
+#[allow(dead_code)]
+mod ipc;
 mod layout;
 mod messenger;
 mod mouse;

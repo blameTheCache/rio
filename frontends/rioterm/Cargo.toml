@@ -46,7 +46,8 @@ image_rs = { workspace = true }
 libc = { workspace = true }
 parking_lot = { workspace = true }
 serde = { workspace = true }
-taffy = { version = "0.10.1", features = ["flexbox","grid"] }
+serde_json = "1.0.154"
+taffy ={ version = "0.10.1", features = ["flexbox","grid"] }
 teletypewriter = { workspace = true }
 rio-unicode = { workspace = true }
 url = { workspace = true }
