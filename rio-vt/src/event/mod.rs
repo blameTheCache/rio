@@ -125,6 +125,11 @@ pub enum TerminalDamage {
     CursorOnly,
 }
 
+/// Custom: one-shot reply slot for [`RioEvent::IpcSplit`]. Wrapped so the
+/// event stays `Clone`; the handler takes the sender out and answers once.
+pub type IpcReply =
+    std::sync::Arc<std::sync::Mutex<Option<std::sync::mpsc::Sender<String>>>>;
+
 #[derive(Clone)]
 pub enum RioEvent {
     PrepareRender(u64),
@@ -281,6 +286,13 @@ pub enum RioEvent {
         body: String,
     },
 
+    /// Custom: a `rio cli split` request from the control pipe. `line` is
+    /// the request JSON; the JSON response is sent back through `reply`.
+    IpcSplit {
+        line: String,
+        reply: IpcReply,
+    },
+
     /// Shutdown request.
     Exit,
 
@@ -381,6 +393,7 @@ impl Debug for RioEvent {
             RioEvent::DesktopNotification { title, body } => {
                 write!(f, "DesktopNotification({title}, {body})")
             }
+            RioEvent::IpcSplit { line, .. } => write!(f, "IpcSplit({line})"),
             RioEvent::Exit => write!(f, "Exit"),
             RioEvent::Quit => write!(f, "Quit"),
             RioEvent::CloseTerminal(route) => write!(f, "CloseTerminal {route}"),

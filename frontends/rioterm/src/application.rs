@@ -107,6 +107,8 @@ impl Application<'_> {
             rio_backend::config::config_dir_path(),
             event_proxy.clone(),
         );
+        #[cfg(target_os = "windows")]
+        start_ipc_server(event_proxy.clone());
         let scheduler = Scheduler::new(proxy);
         event_loop.listen_device_events(DeviceEvents::Never);
 
@@ -198,6 +200,50 @@ impl Application<'_> {
 
     /// BEL from `route_id`: the audio bell, and the tab indicator when
     /// the tab is not the one being looked at.
+    /// Custom: open the pane a `rio cli split` asked for. It goes next to
+    /// the requesting pane in whichever window holds it, regardless of
+    /// which window is focused.
+    fn handle_ipc_split(&mut self, line: &str) -> crate::ipc::protocol::Response {
+        use crate::ipc::protocol::{Response, SplitRequest};
+
+        let split: SplitRequest = match serde_json::from_str(line) {
+            Ok(split) => split,
+            Err(err) => return Response::err(format!("invalid split: {err}")),
+        };
+        let windows: Vec<(rio_backend::event::WindowId, Vec<usize>)> = self
+            .router
+            .routes
+            .iter()
+            .map(|(id, route)| (*id, route.window.screen.context_manager.all_route_ids()))
+            .collect();
+        let focused = self
+            .router
+            .routes
+            .iter()
+            .find(|(_, route)| route.window.is_focused)
+            .map(|(id, _)| *id);
+        let (window_id, target) =
+            match crate::ipc::pick_target(&windows, focused, split.target_pane) {
+                Ok(choice) => choice,
+                Err(err) => return Response::err(err),
+            };
+        let Some(route) = self.router.routes.get_mut(&window_id) else {
+            return Response::err("no rio window");
+        };
+        let command_line = crate::ipc::quote::command_line(&split.exe, &split.args);
+        match route
+            .window
+            .screen
+            .ipc_split(target, command_line, split.cwd, split.down)
+        {
+            Some(new_route) => {
+                route.request_redraw();
+                Response::pane(new_route)
+            }
+            None => Response::err("could not start the command"),
+        }
+    }
+
     fn ring_bell(&mut self, window_id: rio_backend::event::WindowId, route_id: usize) {
         if self.config.bell.audio {
             self.handle_audio_bell();
@@ -301,6 +347,41 @@ impl Application<'_> {
             }
             route.sync_window_title();
         }
+    }
+}
+
+/// Custom: serve this Rio's control pipe (`rio cli`). Splits are handed to
+/// the event loop, which owns the windows, and answered within 4.5 s so
+/// the pipe's 5 s deadline is never hit first.
+#[cfg(target_os = "windows")]
+fn start_ipc_server(event_proxy: EventProxy) {
+    use crate::ipc::pipe_windows;
+    use crate::ipc::protocol::{pipe_name, Request, Response};
+
+    let proxy = std::sync::Mutex::new(event_proxy);
+    let name = pipe_name(std::process::id());
+    let served = pipe_windows::serve(&name, move |request| match request {
+        Request::Ping => Response::ok(),
+        Request::Split(split) => {
+            let (sender, receiver) = std::sync::mpsc::channel();
+            let reply = std::sync::Arc::new(std::sync::Mutex::new(Some(sender)));
+            let line = serde_json::to_string(&split).unwrap_or_default();
+            match proxy.lock() {
+                Ok(proxy) => proxy.send_event(
+                    RioEventType::Rio(RioEvent::IpcSplit { line, reply }),
+                    rio_backend::event::WindowId::from(0),
+                ),
+                Err(_) => return Response::err("rio is shutting down"),
+            }
+            match receiver.recv_timeout(Duration::from_millis(4500)) {
+                Ok(json) => serde_json::from_str(&json)
+                    .unwrap_or_else(|_| Response::err("bad reply from rio")),
+                Err(_) => Response::err("timeout"),
+            }
+        }
+    });
+    if let Err(err) = served {
+        tracing::warn!("rio cli unavailable, cannot serve {name}: {err}");
     }
 }
 
@@ -962,6 +1043,13 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
             }
             RioEventType::Rio(RioEvent::Bell(route_id)) => {
                 self.ring_bell(window_id, route_id);
+            }
+            RioEventType::Rio(RioEvent::IpcSplit { line, reply }) => {
+                let response = self.handle_ipc_split(&line);
+                let sender = reply.lock().ok().and_then(|mut slot| slot.take());
+                if let Some(sender) = sender {
+                    let _ = sender.send(serde_json::to_string(&response).unwrap_or_default());
+                }
             }
             RioEventType::Rio(RioEvent::CommandFinished {
                 route_id,

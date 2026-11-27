@@ -964,6 +964,23 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
         &self.inner
     }
 
+    /// Custom: make the pane running `route_id` the current one. Returns
+    /// false when it isn't in this grid.
+    pub fn focus_route(&mut self, route_id: usize) -> bool {
+        match self
+            .inner
+            .iter()
+            .find(|(_, item)| item.val.route_id == route_id)
+            .map(|(key, _)| *key)
+        {
+            Some(key) => {
+                self.current = key;
+                true
+            }
+            None => false,
+        }
+    }
+
     /// Get contexts ordered by visual position (top-to-bottom, left-to-right)
     pub fn get_ordered_keys(&self) -> Vec<NodeId> {
         let mut panels: Vec<(NodeId, f32, f32)> = self

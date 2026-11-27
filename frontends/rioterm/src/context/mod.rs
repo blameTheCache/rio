@@ -1494,14 +1494,37 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
         }
     }
 
-    /// Custom: split right with a pane that runs `program args` in
-    /// `working_dir` instead of the configured shell (e.g. `git diff`).
+    /// Custom: route ids of every pane in every tab.
+    pub fn all_route_ids(&self) -> Vec<usize> {
+        self.contexts
+            .iter()
+            .flat_map(|grid| grid.contexts().values().map(|item| item.val.route_id))
+            .collect()
+    }
+
+    /// Custom: switch to the tab and pane running `route_id`. Returns false
+    /// (changing nothing) when no pane has that id.
+    pub fn focus_route(&mut self, route_id: usize) -> bool {
+        let Some(tab_index) = self.tab_index_for_route(route_id) else {
+            return false;
+        };
+        self.current_index = tab_index;
+        self.contexts[tab_index].focus_route(route_id);
+        self.sync_current_route();
+        true
+    }
+
+    /// Custom: split the current pane (right, or down) with a pane that
+    /// runs `program args` in `working_dir` instead of the configured
+    /// shell (e.g. `git diff`, or an hcom agent). Returns the new pane's
+    /// route id once its process has started.
     pub fn split_with_command(
         &mut self,
         rich_text_id: usize,
         program: String,
         args: Vec<String>,
         working_dir: Option<String>,
+        down: bool,
         sugarloaf: &mut Sugarloaf,
     ) -> Option<usize> {
         let mut cloned_config = self.config.clone();
@@ -1509,6 +1532,8 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
             program: Some(program),
             args,
         };
+        // Not a shell: never wrap it in shell-integration startup code.
+        cloned_config.shell_integration = false;
         if working_dir.is_some() {
             cloned_config.working_dir = working_dir;
         }
@@ -1525,7 +1550,11 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
         ) {
             Ok(new_context) => {
                 let new_route_id = new_context.route_id;
-                self.contexts[self.current_index].split_right(new_context, sugarloaf);
+                if down {
+                    self.contexts[self.current_index].split_down(new_context, sugarloaf);
+                } else {
+                    self.contexts[self.current_index].split_right(new_context, sugarloaf);
+                }
                 self.current_route = new_route_id;
                 self.sync_window_title();
                 Some(new_route_id)

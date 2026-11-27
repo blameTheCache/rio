@@ -1761,6 +1761,7 @@ impl Screen<'_> {
             "git".to_string(),
             args,
             Some(cwd.to_string_lossy().to_string()),
+            false,
             &mut self.sugarloaf,
         ) {
             if let Some(item) = self.context_manager.get_by_route_id(route_id) {
@@ -1771,6 +1772,35 @@ impl Screen<'_> {
         }
         self.refresh_titles();
         self.mark_dirty();
+    }
+
+    /// Custom: open a `rio cli split` pane next to `target` (or the current
+    /// pane). `command_line` is already quoted for Windows. Returns the new
+    /// pane's route id once its process has started.
+    pub fn ipc_split(
+        &mut self,
+        target: Option<usize>,
+        command_line: String,
+        cwd: String,
+        down: bool,
+    ) -> Option<usize> {
+        if let Some(route_id) = target {
+            if !self.context_manager.focus_route(route_id) {
+                return None;
+            }
+        }
+        let rich_text_id = next_rich_text_id();
+        let new_route = self.context_manager.split_with_command(
+            rich_text_id,
+            command_line,
+            Vec::new(),
+            Some(cwd),
+            down,
+            &mut self.sugarloaf,
+        );
+        self.refresh_titles();
+        self.mark_dirty();
+        new_route
     }
 
     pub fn split_right(&mut self) {
