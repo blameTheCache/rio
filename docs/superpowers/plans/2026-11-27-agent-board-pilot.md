@@ -124,3 +124,14 @@ Preset `rio` (see `docs/rio-hcom.md`), run against a fresh `target\fast\rio.exe`
 - **All three, after the fix:** all three `listening`, each 42×11 in a 2×2 grid with the shell (small test window).
 - **Kill one:** killing Codex closed its pane, and Claude's pane grew back from 42 to 56 columns. Claude → agy `ping`; agy needed the known idle nudge (`hcom term inject … --enter`), then replied `pong`. Claude woke from idle by itself and confirmed the round trip.
 - **Not rechecked here:** mid-task delivery (pilot check a). It's unchanged from the pilot, because delivery doesn't depend on the terminal.
+
+## TEAM.md board (hcom `notes`), 2026-11-27
+
+Claude (haru) and Codex (lube) were given overlapping tasks on `calc.py` at the same moment, without mentioning the board. In order:
+
+1. At 13 s, Claude claimed `calc.py` and `test_calc.py` under `## Now`.
+2. At 30 s, Codex added its own line: README now, `calc.py` "after haru releases it". It also messaged Claude asking to be told when `calc.py` was free.
+3. At 39 s, Claude finished. It removed its line, left a handoff note under `## Notes`, and messaged "calc.py released".
+4. Codex then did its `calc.py` part and cleared its line at 75 s.
+
+Both changes landed: type checks plus docstrings in all six functions and a README section. All 24 tests pass. This needed the `Edit(**/TEAM.md)` allow rule in Claude Code's settings. agy wasn't part of this run.
