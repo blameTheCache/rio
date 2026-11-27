@@ -1,0 +1,57 @@
+# Rio as an hcom terminal (Windows)
+
+[hcom](https://github.com/aannoo/hcom) launches coding agents (Claude Code,
+Codex, Antigravity) that can message each other. With this preset, every
+agent opens as a split in the Rio window you launched it from.
+
+## How it works
+
+- Every Rio pane gets two environment variables: `RIO_IPC` (the pipe of
+  its Rio, `\\.\pipe\rio-ipc-<pid>`) and `RIO_PANE_ID` (that pane's id).
+- `rio cli split -- <command…>` asks that Rio to open a split running the
+  command and prints the new pane id. The split goes in the window and tab
+  of the pane that asked, in that tab's largest pane, along its longer
+  side, so several agents form a grid. `--down` forces a split downwards.
+  An error like `source pane 7 is closed` means the asking pane is gone.
+- `rio cli ping` prints `ok` if a Rio is listening.
+- A pane closes when its process exits, so `hcom kill <name>` closes the
+  agent's split.
+- The pipe accepts only the current user, local clients only.
+
+## Setup
+
+Add to `~/.hcom/config.toml` (the list form keeps backslashes intact),
+using the path of your Rio build:
+
+```toml
+[terminal.presets.rio]
+open = ['C:\path\to\rio.exe', 'cli', 'split', '--cwd', '{cwd}', '--', 'powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', '{script}']
+binary = "rio"
+pane_id_env = "RIO_PANE_ID"
+```
+
+Then `hcom config terminal rio`. Undo with `hcom config terminal default`.
+
+## Use
+
+From a pane in that Rio:
+
+```powershell
+hcom claude
+hcom codex
+hcom agy --hcom-prompt "You're connected to hcom. Reply OK, then wait for messages."
+```
+
+Antigravity needs `--hcom-prompt` (its hooks register on the first
+prompt), and it doesn't wake by itself for a message while idle. Nudge it:
+`hcom term inject <name> "You have a new hcom message. Read it and reply." --enter`.
+
+## Gotchas
+
+- `rio.exe` is a windowed program, so PowerShell doesn't wait for it or
+  show its output when you type `rio cli …` by hand. Pipe it:
+  `rio cli ping | Out-String`. hcom reads the output itself and is fine.
+- From Git Bash, `\\.\pipe\…` arguments get rewritten; pass `--pipe` from
+  PowerShell or rely on `RIO_IPC`.
+- A small window still makes small panes. hcom marks an agent
+  `launch_blocked` if its pane is too narrow to read its prompt.
