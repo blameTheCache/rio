@@ -135,3 +135,16 @@ Claude (haru) and Codex (lube) were given overlapping tasks on `calc.py` at the 
 4. Codex then did its `calc.py` part and cleared its line at 75 s.
 
 Both changes landed: type checks plus docstrings in all six functions and a README section. All 24 tests pass. This needed the `Edit(**/TEAM.md)` allow rule in Claude Code's settings. agy wasn't part of this run.
+
+### Three-way run with agy
+
+Claude (muse), Codex (bono) and agy (suki) each got a `calc.py` task at the same moment: `sqrt`, `average` and type hints on every function.
+
+1. At 14 s, Claude claimed `calc.py`.
+2. At 18 s, Codex listed the same files, but messaged Claude "please let me know when your sqrt edits are finished" and waited.
+3. At 45 s, Claude finished and replied "both files are free".
+4. Codex re-claimed the files at 62 s and released them at 80 s.
+5. agy read the files, checked `hcom list` and its events twice, then made its first edit after both others had released `calc.py`. It claimed the file at 128 s and released it with a note at 190 s.
+6. No idle nudges were needed: agy was active the whole time.
+
+Result: `sqrt`, `average`, and type hints on all 9 functions. 35 tests pass and nothing was overwritten.
