@@ -63,6 +63,28 @@ This is a convention, not a lock: an agent that skips it can still
 overwrite another's work. Claude Code may ask permission before writing
 `TEAM.md`; allow it, or Claude can't post to the board.
 
+## One prompt for everyone, and a board (`team`)
+
+`extra/team/team.py`, with `team.cmd` to run it, needs only Python and hcom.
+Put a copy of `team.cmd` (pointing at `team.py`) on PATH, e.g. in
+`~/.local/bin`.
+
+- `team <prompt>` sends the prompt to every agent as `bigboss` (hcom's
+  name for you, so the agents can reply), then nudges any idle Antigravity
+  agent that has the message unread.
+- `team board` is a live view, refreshed every 2 s, showing:
+  - each agent with its tool, **model** (read from its session
+    transcript) and status;
+  - `TEAM.md`;
+  - the latest messages.
+
+  It reads `TEAM.md` from `--dir`, else the current folder, else the folder
+  the agents run in. Give it a decent-size pane or its own window:
+  `rio -e cmd /c team board`.
+- hcom's own dashboard (`hcom`, no arguments) also works in Rio, given
+  room. It shows messages and status and can message, launch and kill
+  agents. It doesn't show `TEAM.md` or models.
+
 ## Gotchas
 
 - `rio.exe` is a windowed program, so PowerShell doesn't wait for it or
